@@ -1,0 +1,19 @@
+type: custom:config-template-card
+entities:
+- sensor.inverter_load_power
+- sensor.shellyplug_example_power
+card:
+  type: custom:sankey-chart
+  layout: horizontal
+  height: ${Math.max(360,Object.keys(states).filter(id=>/^sensor\.shellyplug[^.]*_power$/.test(id)).length*50+130)}
+  show_names: true
+  show_icons: true
+  show_states: true
+  show_units: true
+  round: 0
+  min_box_size: 10
+  min_box_distance: 9
+  box_thickness: 14
+  connection_margin: 4
+  nodes: ${(()=>{const known={};const ids=Object.keys(states).filter(id=>/^sensor\.shellyplug[^.]*_power$/.test(id)).sort((a,b)=>{const watts=id=>{const n=Number(states[id]?.state);return Number.isFinite(n)?Math.max(0,n):0};return watts(b)-watts(a)||a.localeCompare(b)});return [{id:'sensor.inverter_load_power',section:0,name:'Home',icon:'mdi:home',color:'#4e9bd1'},...ids.map(id=>{const key=Object.keys(known).find(x=>id.includes(x));const info=key?known[key]:[(states[id]?.attributes?.friendly_name||id).replace(/ Power$/i,''),'mdi:power-socket-eu','#8ab4f8'];return {id,section:1,name:info[0],icon:info[1],color:info[2]}}),{id:'plug_other',type:'remaining_parent_state',section:1,name:'Other loads',icon:'mdi:home-lightning-bolt',color:'#8b949e'}]})()}
+  links: ${(()=>{const ids=Object.keys(states).filter(id=>/^sensor\.shellyplug[^.]*_power$/.test(id)).sort((a,b)=>{const watts=id=>{const n=Number(states[id]?.state);return Number.isFinite(n)?Math.max(0,n):0};return watts(b)-watts(a)||a.localeCompare(b)});return [...ids.map(id=>({source:'sensor.inverter_load_power',target:id})),{source:'sensor.inverter_load_power',target:'plug_other'}]})()}

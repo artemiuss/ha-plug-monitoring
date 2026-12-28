@@ -1,0 +1,59 @@
+type: custom:sankey-chart
+title: Live power
+layout: horizontal
+height: 300
+show_names: true
+min_box_size: 13
+min_box_distance: 10
+box_thickness: 11
+connection_margin: 3
+show_icons: false
+round: 0
+sort_by: state
+sort_dir: desc
+ignore_missing_entities: true
+nodes:
+- id: sensor.inverter_load_power
+  section: 0
+  name: Home
+  color: '#4e91b8'
+  children_sum:
+    should_be: equal_or_less
+    reconcile_to: max
+- id: sensor.office_power
+  section: 1
+  name: Office
+  color: '#5470c6'
+- id: sensor.kitchen_power
+  section: 1
+  name: Kitchen
+  color: '#25aa92'
+- id: sensor.laundry_power
+  section: 1
+  name: Laundry
+  color: '#f4ad3e'
+- id: sensor.studio_power
+  section: 1
+  name: Studio
+  color: '#ab73d2'
+- id: plug_power_other_loads
+  section: 1
+  type: remaining_parent_state
+  name: Other Loads
+  unit_of_measurement: W
+  color: '#8b949e'
+  tap_action:
+    action: none
+links:
+- source: sensor.inverter_load_power
+  target: sensor.office_power
+- source: sensor.inverter_load_power
+  target: sensor.kitchen_power
+- source: sensor.inverter_load_power
+  target: sensor.laundry_power
+- source: sensor.inverter_load_power
+  target: sensor.studio_power
+- source: sensor.inverter_load_power
+  target: plug_power_other_loads
+show_states: true
+show_units: true

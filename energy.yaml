@@ -1,0 +1,85 @@
+type: vertical-stack
+cards:
+- type: energy-date-selection
+  collection_key: energy_plug_usage
+  disable_compare: true
+- type: statistics-graph
+  title: Energy over time
+  entities:
+  - entity: sensor.office_energy
+    name: Office
+    color: '#5470c6'
+  - entity: sensor.kitchen_energy
+    name: Kitchen
+    color: '#25aa92'
+  - entity: sensor.laundry_energy
+    name: Laundry
+    color: '#f4ad3e'
+  - entity: sensor.studio_energy
+    name: Studio
+    color: '#ab73d2'
+  chart_type: bar-stack
+  stat_types:
+  - change
+  energy_date_selection: true
+  collection_key: energy_plug_usage
+- type: custom:sankey-chart
+  title: Energy by plug
+  energy_date_selection: true
+  energy_collection_key: energy_plug_usage
+  layout: horizontal
+  height: 300
+  show_names: true
+  min_box_size: 13
+  min_box_distance: 10
+  box_thickness: 11
+  connection_margin: 3
+  show_icons: false
+  round: 3
+  unit_prefix: k
+  sort_by: state
+  sort_dir: desc
+  ignore_missing_entities: true
+  nodes:
+  - id: sensor.inverter_total_load_consumption
+    section: 0
+    name: Home
+    color: '#4e91b8'
+    children_sum:
+      should_be: equal_or_less
+      reconcile_to: max
+  - id: sensor.office_energy
+    section: 1
+    name: Office
+    color: '#5470c6'
+  - id: sensor.kitchen_energy
+    section: 1
+    name: Kitchen
+    color: '#25aa92'
+  - id: sensor.laundry_energy
+    section: 1
+    name: Laundry
+    color: '#f4ad3e'
+  - id: sensor.studio_energy
+    section: 1
+    name: Studio
+    color: '#ab73d2'
+  - id: plug_energy_other_loads
+    section: 1
+    type: remaining_parent_state
+    name: Other Loads
+    unit_of_measurement: kWh
+    color: '#8b949e'
+    tap_action:
+      action: none
+  links:
+  - source: sensor.inverter_total_load_consumption
+    target: sensor.office_energy
+  - source: sensor.inverter_total_load_consumption
+    target: sensor.kitchen_energy
+  - source: sensor.inverter_total_load_consumption
+    target: sensor.laundry_energy
+  - source: sensor.inverter_total_load_consumption
+    target: sensor.studio_energy
+  - source: sensor.inverter_total_load_consumption
+    target: plug_energy_other_loads
