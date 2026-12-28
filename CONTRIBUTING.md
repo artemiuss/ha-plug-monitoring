@@ -20,7 +20,7 @@ Use Node.js 22 or newer along with the activated Python environment above. The b
 
 ~~~sh
 python -B tools/build_setup.py
-npm install --no-save --ignore-scripts --no-fund --no-audit playwright@1.66.1
+npm ci --ignore-scripts --no-fund --no-audit
 ./node_modules/.bin/playwright install --only-shell chromium
 python -B tests/test_setup.py
 node tests/card.cjs

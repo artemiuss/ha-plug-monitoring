@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0
+
+- Restrict the offline setup page to verified inline blocks. Exercise meter validation, text rendering, function coverage and both mobile themes.
+- Add Russian documentation and the [collection site](https://artemiuss.github.io/ha-power-suite/).
+- Configure weekly Dependabot checks for the repository workflows.
+
+[Compare with v0.4.1](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.4.1...v0.6.0)
+
 ## v0.4.1
 
 - Require a plug-like power ID or an outlet-class switch for automatic discovery.

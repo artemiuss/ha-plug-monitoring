@@ -13,6 +13,10 @@ async function run() {
     page.on("pageerror", e => errors.push(e.message));
     page.on("request", req => { if (/^https?:/.test(req.url())) errors.push("external request"); });
     await page.goto(pathToFileURL(path.resolve(__dirname, "../setup.html")).href);
+    const policy = await page.locator("meta[http-equiv]").getAttribute("content");
+    assert.equal((policy.match(/sha256-/g) || []).length, 2);
+    assert(!policy.includes("unsafe-inline"));
+    assert(policy.includes("default-src 'none'"));
     const read = () => page.locator("#preview").inputValue();
     const enabled = () => page.locator("#download").isEnabled();
     const output = async () => {

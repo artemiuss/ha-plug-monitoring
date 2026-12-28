@@ -14,6 +14,7 @@ assert.equal(manifest.content_in_root,true);
     page.setDefaultTimeout(5000);
     page.on("pageerror",err => errors.push(err.message));
     await page.setContent('<body style="margin:14px;background:#eff4f7"></body>');
+    await page.coverage.startJSCoverage({reportAnonymousScripts:true});
     await page.addScriptTag({path:path.resolve(__dirname, "..", manifest.filename)});
     await page.evaluate(type => {
       const Card = customElements.get(type);
@@ -73,6 +74,21 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await text(),/106 W/);
     assert.equal(await page.evaluate(() => spec.entities.length),4);
     assert.equal(await page.evaluate(() => spec.entities[0].entity),"sensor.plug0_energy");
+    // Render the shipped component at a narrow viewport in both color schemes.
+    const host = page.locator(type);
+    for (const mode of ["light","dark"]) {
+      await page.setViewportSize({width:360,height:800});
+      await page.emulateMedia({colorScheme:mode});
+      await page.evaluate(dark => {
+        document.body.style.cssText = dark ?
+          "margin:12px;background:#0b1720;--primary-text-color:#eef7fa;--secondary-text-color:#acc6d5;--card-background-color:#142835;--secondary-background-color:#1e3b4b;--divider-color:#345263;--primary-color:#5ed5be" :
+          "margin:12px;background:#eff4f7";
+      },mode === "dark");
+      assert(await host.evaluate(el => el.shadowRoot.querySelector("ha-card").scrollWidth <= el.clientWidth));
+      if (process.env.GALLERY) {
+        await host.screenshot({path:path.join(process.env.GALLERY, type + "-" + mode + ".png")});
+      }
+    }
     if (process.env.CARD_PNG) await page.locator(type).screenshot({path:process.env.CARD_PNG});
     await page.evaluate(() => {
       ha.states["sensor.plug0_power"].state = "unavailable";
@@ -84,7 +100,29 @@ assert.equal(manifest.content_in_root,true);
       card.hass = ha;
     });
     assert.match(await text(),/exceed/);
-    await page.evaluate(() => document.body.append(editor));
+    await page.evaluate(() => {
+      const draft = structuredClone(config);
+      draft.plugs[0].name = "Office <b>desk</b>";
+      card.setConfig(draft);
+    });
+    assert.match(await text(),/Office <b>desk<\/b>/);
+    await page.evaluate(() => {
+      const draft = structuredClone(config);
+      draft.plugs[0].energy = draft.plugs[1].energy;
+      card.setConfig(draft);
+    });
+    assert.match(await text(),/only once/);
+    await page.evaluate(() => {
+      ha.states["sensor.plug0_energy"].attributes.state_class = "measurement";
+      card.setConfig(config);
+    });
+    assert.match(await text(),/cumulative/);
+    await page.evaluate(() => {
+      ha.states["sensor.plug0_energy"].attributes.state_class = "total_increasing";
+      ha.states["sensor.plug0_power"].state = "300";
+      card.setConfig(config);
+      document.body.append(editor);
+    });
     const apply = page.getByRole("button",{name:"Apply settings"});
     assert(await apply.isEnabled());
     await apply.click();
@@ -99,6 +137,18 @@ assert.equal(manifest.content_in_root,true);
     await page.getByLabel("Power (W)",{exact:true}).first().selectOption("sensor.plug1_power");
     assert(await apply.isDisabled());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    const scripts = await page.coverage.stopJSCoverage();
+    const source = require("node:fs").readFileSync(path.resolve(__dirname, "..", manifest.filename), "utf8");
+    const entry = scripts.find(s => s.source?.startsWith(source));
+    assert(entry, "Missing coverage for the shipped module");
+    const functions = entry.functions.filter(f => f.ranges[0].startOffset !== 0);
+    const covered = functions.filter(f => f.ranges[0].count > 0).length;
+    const summary = "Chromium function coverage for " + type + " " + covered + "/" +
+      functions.length + " (" + (100*covered/functions.length).toFixed(1) + "%)";
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      require("node:fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    assert(functions.length > 20 && covered > 0, "Coverage did not capture the card functions");
     assert.deepEqual(errors,[]);
     console.log("PASS dashboard card, discovery, editor validation and unavailable readings");
   } finally { await browser.close(); }

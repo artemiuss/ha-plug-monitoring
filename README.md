@@ -1,5 +1,7 @@
 # Plug Monitoring
 
+**English** · [Русский](README.ru.md) · [Project catalog](https://artemiuss.github.io/ha-power-suite/)
+
 Compare the total house load against individual smart plugs. The remaining flow is **Other Loads**. Switch to the history card to compare energy over a chosen period.
 
 [![CI](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml)
@@ -22,6 +24,12 @@ Choose the whole-home load in watts. The editor suggests plug, socket and outlet
 The new card works without third-party chart dependencies. The separate Sankey examples below still support custom flows and date selection.
 
 To roll back, remove this card from the view and uninstall its resource. The YAML examples are independent.
+
+### Mobile previews
+
+![Light mobile preview](docs/mobile-light.png) ![Dark mobile preview](docs/mobile-dark.png)
+
+These are Chromium renders of the live card area at mobile width with synthetic readings. The host statistics graph is separate.
 
 ## Offline setup
 
