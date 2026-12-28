@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.4.1
+
+- Require a plug-like power ID or an outlet-class switch for automatic discovery.
+- Skip conflicting device IDs and test unrelated inverter switches alongside real outlets.
+
+[Compare with v0.4.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.4.0...v0.4.1)
+
 ## v0.4.0
 
 - Install a dashboard card through Marketplace or HACS as a custom repository.

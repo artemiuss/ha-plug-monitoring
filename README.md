@@ -17,7 +17,7 @@ Compare the total house load against individual smart plugs. The remaining flow 
 2. Edit the dashboard, choose **Add card** and find **Plug Monitoring**. The card type is **custom:ha-plug-monitoring**.
 3. Review the suggested entities. **Detect sensors** replaces the draft selections. Adjust the fields, click **Apply settings**, inspect the preview and save. An invalid draft cannot replace a working configuration through Apply.
 
-Choose the whole-home load in watts. The editor suggests plug, socket and outlet power sensors paired with cumulative kWh meters by ID or shared device. Check every suggested pair and add missing plugs manually. The live view hides the remainder if a reading is missing or the sum exceeds the total. The built-in statistics graph needs long-term statistics and shows seven days of daily consumption.
+Choose the whole-home load in watts. The editor suggests plug, socket and outlet power sensors paired with cumulative kWh meters by ID or shared device. A generic switch alone does not qualify. Discovery uses a plug, socket or outlet power ID or a switch with the outlet device class. Meters assigned to different devices are rejected. Check every suggested pair and add missing plugs manually. The live view hides the remainder if a reading is missing or the sum exceeds the total. The built-in statistics graph needs long-term statistics and shows seven days of daily consumption.
 
 The new card works without third-party chart dependencies. The separate Sankey examples below still support custom flows and date selection.
 

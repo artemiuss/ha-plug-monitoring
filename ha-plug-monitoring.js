@@ -173,13 +173,17 @@
     const total = totals.length === 1 ? totals[0] : "";
     const plugs = [];
     const device = id => hass.entities?.[id]?.device_id;
-    const switched = new Set(Object.keys(hass.states).filter(id => id.startsWith("switch.")).map(device).filter(Boolean));
+    // Inverters and other whole-home meters can also expose switches.
+    const outlets = new Set(Object.keys(hass.states).filter(id =>
+      id.startsWith("switch.") && hass.states[id].attributes.device_class === "outlet"
+    ).map(device).filter(Boolean));
     for (const power of watts) {
-      if (totals.includes(power) || !(/plug|socket|outlet/.test(power) || switched.has(device(power)))) continue;
+      if (totals.includes(power) || !(/plug|socket|outlet/.test(power) || outlets.has(device(power)))) continue;
       const prefix = power.replace(/_(?:active_)?power$/, "");
       const matches = energy.filter(id => id === prefix + "_energy" || id === prefix + "_total_energy");
       const same = energy.filter(id => device(power) && device(power) === device(id));
-      const candidates = matches.length ? matches : same;
+      const candidates = (matches.length ? matches : same).filter(id =>
+        !device(power) || !device(id) || device(power) === device(id));
       if (candidates.length !== 1 || plugs.some(p => p.energy === candidates[0])) continue;
       const name = (hass.states[power].attributes.friendly_name || prefix.slice(7)).replace(/ (active )?power$/i, "");
       plugs.push({name, power, energy:candidates[0]});
@@ -199,6 +203,9 @@
       check(typeof plug?.name === "string" && plug.name.trim(), "Enter a label for every plug.");
       meter(plug.power, "W");
       meter(plug.energy, "kWh");
+      const source = hass.entities?.[plug.power]?.device_id;
+      const target = hass.entities?.[plug.energy]?.device_id;
+      check(!source || !target || source === target, "Choose power and energy meters from the same device.");
       const stateClass = hass.states[plug.energy].attributes.state_class;
       check(!stateClass || ["total","total_increasing"].includes(stateClass), "Choose cumulative kWh sensors.");
     }

@@ -34,6 +34,18 @@ assert.equal(manifest.content_in_root,true);
         if (!url.includes("filter_entity_id=sensor.inverter_load_power&")) throw Error("wrong sensor");
         return [[{state:"720",last_changed:new Date(Date.now()-3600000).toISOString()}]];
       }};
+      add("sensor.inverter_power",700,"W");
+      add("sensor.inverter_energy",200,"kWh");
+      add("switch.inverter_mode","off");
+      add("sensor.plug_wrong_power",10,"W");
+      add("sensor.plug_wrong_energy",1,"kWh");
+      ha.entities = {
+        "sensor.inverter_power":{device_id:"inverter"},
+        "sensor.inverter_energy":{device_id:"inverter"},
+        "switch.inverter_mode":{device_id:"inverter"},
+        "sensor.plug_wrong_power":{device_id:"a"},
+        "sensor.plug_wrong_energy":{device_id:"b"}
+      };
       window.config = {type:"custom:" + type,...Card.getStubConfig(ha)};
       window.card = new Card();
       card.setConfig(config);
@@ -47,6 +59,17 @@ assert.equal(manifest.content_in_root,true);
     const text = () => page.evaluate(() => card.shadowRoot.querySelector("ha-card").innerText);
     assert.equal(await page.evaluate(() => window.customCards[0].type),type);
     await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => config.plugs.length),4);
+    assert.equal(await page.evaluate(() => {
+      const extra = {
+        states:{...ha.states, "switch.study":{state:"on",attributes:{device_class:"outlet"}},
+          "sensor.study_power":{state:"4",attributes:{unit_of_measurement:"W"}},
+          "sensor.study_energy":{state:"1",attributes:{unit_of_measurement:"kWh"}}},
+        entities:{...ha.entities,"switch.study":{device_id:"study"},
+          "sensor.study_power":{device_id:"study"},"sensor.study_energy":{device_id:"study"}}
+      };
+      return card.constructor.getStubConfig(extra).plugs.length;
+    }),5);
     assert.match(await text(),/106 W/);
     assert.equal(await page.evaluate(() => spec.entities.length),4);
     assert.equal(await page.evaluate(() => spec.entities[0].entity),"sensor.plug0_energy");
