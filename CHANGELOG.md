@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0
+
+- Build live and historical cards together from a single editable list of meters.
+- Download setup.html from the release and generate files locally without a token.
+- Test mobile layout, invalid inputs and downloaded files in offline Chromium on both CI versions of Home Assistant.
+
+[Compare with v0.2.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.2.0...v0.3.0)
+
 ## v0.2.0
 
 - Run checks against Home Assistant Core 2026.11.3 and 2026.12.3.

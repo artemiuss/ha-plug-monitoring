@@ -14,6 +14,17 @@ TZ=UTC /tmp/ha-plug-monitoring-tests/bin/python -B tests/test_cards.py
 
 For the other version, use a fresh environment with `homeassistant==2026.11.3`. Tests run on synthetic inputs and do not connect to a household instance.
 
+## Offline setup tests
+
+Use Node.js 22 or newer along with the activated Python environment above. The browser runs offline with sample data.
+
+~~~sh
+python -B tools/build_setup.py
+npm install --no-save --ignore-scripts --no-fund --no-audit playwright@1.66.1
+./node_modules/.bin/playwright install --only-shell chromium
+python -B tests/test_setup.py
+~~~
+
 ## Pull requests
 
 1. Start a branch from `main` and keep the change focused.

@@ -9,6 +9,14 @@ Compare the total house load against individual smart plugs. The remaining flow 
 
 ![Plug Monitoring with simulated readings](docs/preview.png)
 
+## Offline setup
+
+[Download setup.html](https://github.com/artemiuss/ha-plug-monitoring/releases/latest/download/setup.html) from the latest release and verify its checksum. Open the downloaded file in a recent desktop browser. It works offline, requires no token and makes no changes to Home Assistant. Save the output before closing the tab.
+
+Enter both whole-home meters and a pair of sensors for each plug. Add or remove rows to match your home. Download both YAML files from the preview menu. Paste them into separate Manual cards after installing Sankey Chart. The optional discovery example stays separate.
+
+![Offline setup with example sensors](docs/setup.png)
+
 ## Install
 
 1. Install [Sankey Chart](https://github.com/MindFreeze/ha-sankey-chart) from your community store. The live example was rendered with v6.5.0.
@@ -24,13 +32,13 @@ The screenshots use simulated readings. Third-party cards are separate dependenc
 
 ## Upgrade and rollback
 
-The packaged files match v0.1.0 byte for byte. Existing installations can keep their current configuration.
+The offline setup page is optional. Existing installations can keep their current configuration. The example files are unchanged from v0.2.0.
 
 Export the current cards from the dashboard editor. Compare the new YAML with your saved version, retaining entity IDs, names, colors and the shared collection key. Test on a separate view and compare totals for the same time range. To revert, paste back the saved YAML. No meter history needs to be deleted.
 
 ## Verification
 
-CI checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+CI tests offline downloads, invalid inputs and mobile layout in Chromium. It also checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
 
 ## Home Assistant Power
 

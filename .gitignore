@@ -9,3 +9,5 @@ secrets.yaml
 .storage/
 __pycache__/
 .DS_Store
+/setup.html
+/node_modules/

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Plug Monitoring · Setup</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f3f6f8;color:#132f40;margin:0;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:36px 26px}
+header,.toolbar,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{margin-bottom:24px}
+small{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#08746d}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,38px);letter-spacing:-.04em}
+h2{font-size:19px;letter-spacing:-.02em}
+p{color:#526a79;margin:5px 0 16px}
+.badge{padding:7px 13px;border-radius:30px;background:#d8f2e8;color:#126558;font-weight:600;font-size:13px}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:22px;align-items:start}
+section{background:white;padding:24px;border:1px solid #dae3e8;border-radius:18px;box-shadow:0 4px 18px #193e5007;min-width:0}
+label{display:block;font-weight:600;font-size:13px;min-width:0}
+input,select,button,textarea{font:inherit;color:inherit;border:1px solid #b7c9d3;border-radius:8px;background:white;padding:10px 12px;max-width:100%}
+input,textarea{display:block;width:100%;margin:5px 0 13px;font:14px/1.4 ui-monospace,monospace}
+:focus-visible{outline:3px solid #25a9a5;outline-offset:1px}
+button,summary{cursor:pointer;font-weight:600;color:#036961}
+button:hover{background:#e7f5f1}
+button.primary{background:#006b65;color:white;border-color:#006b65}
+button.primary:hover{background:#035550}
+button:disabled{opacity:.5;cursor:default}
+summary{padding:8px 0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+textarea{resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;height:316px;background:#102b3b;color:#d4f4e9;border:none;margin:16px 0;padding:16px;font-size:13px;line-height:1.6}
+#status{margin:14px 0 0;font-size:14px;color:#126558}
+#status.error{color:#ad3021}
+.buttons{justify-content:flex-start}
+#guide{font-size:14px;margin:16px 0 0}
+#rows{margin:18px 0 0}
+.row{border-top:1px solid #dae3e8;padding:12px 0 2px}
+.row .toolbar{flex-wrap:nowrap;margin-bottom:8px}
+.row .toolbar label{flex:1}
+.row .toolbar input{margin:4px 0}
+.row button{padding:6px 10px;margin-top:17px;font-size:13px}
+@media(min-width:941px){section+section{position:sticky;top:18px}}
+@media(max-width:940px){.grid{grid-template-columns:1fr}main{padding:20px 14px}}
+@media(max-width:620px){.pair{grid-template-columns:1fr}section{padding:16px}textarea{height:210px}}
+</style>
+<main>
+<header><div><small>Home Assistant Power</small><h1>Plug Monitoring</h1></div>
+<span class="badge">● &nbsp;Offline setup</span></header>
+<div class="grid">
+<section id="settings">
+<h2>Whole-home meters</h2>
+<p>Use watts for live readings and cumulative kWh with long-term statistics for energy.</p>
+<div class="totals">
+<label>Total power (W)<input id="power" spellcheck="false"></label>
+<label>Total energy (kWh)<input id="energy" spellcheck="false"></label>
+</div>
+<div class="toolbar"><h2>Smart plugs</h2><button id="add">+ Add plug</button></div>
+<div id="rows"></div>
+<template id="plug">
+<div class="row">
+  <div class="toolbar"><label>Display name<input class="name" maxlength="60"></label><button>Remove</button></div>
+  <div class="pair">
+    <label>Power (W)<input class="power" spellcheck="false"></label>
+    <label>Energy (kWh)<input class="energy" spellcheck="false"></label>
+  </div>
+</div>
+</template>
+</section>
+<section>
+<div class="toolbar"><h2>Preview</h2><select id="file" aria-label="Output file"></select></div>
+<textarea id="preview" aria-label="Generated configuration" readonly spellcheck="false" wrap="soft"></textarea>
+<div class="buttons"><button class="primary" id="download">Download file</button><button id="copy">Copy text</button></div>
+<p id="status" role="status"></p>
+<p id="guide"></p>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+const templates = __TEMPLATES__;
+const $ = selector => document.querySelector(selector);
+const output = $("#preview"), file = $("#file"), statusLine = $("#status");
+const value = selector => $(selector).value.trim();
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function validateSensors(entries) {
+  const seen = new Set();
+  for (const [label, id, domains] of entries) {
+    check(/^[a-z_]+\.[a-z0-9]+(?:_[a-z0-9]+)*$/.test(id) &&
+      domains.includes(id.split(".")[0]), "Check the entity ID for " + label + ".");
+    check(!seen.has(id), "Use a different entity for " + label + ".");
+    seen.add(id);
+  }
+}
+
+const guides = {
+  "power.yaml": "Install Sankey Chart. Paste this file into a Manual card to see live power and unmetered loads.",
+  "energy.yaml": "Paste this file into a second Manual card. History appears once long-term statistics are available."
+};
+const live = templates["power.yaml"], history = templates["energy.yaml"].cards[2];
+$("#power").value = live.nodes[0].id;
+$("#energy").value = history.nodes[0].id;
+
+function addPlug(name, power, energy) {
+  const row = $("#plug").content.firstElementChild.cloneNode(true);
+  row.querySelector(".name").value = name;
+  row.querySelector(".power").value = power;
+  row.querySelector(".energy").value = energy;
+  row.querySelector("button").onclick = () => { row.remove(); refresh(); };
+  $("#rows").append(row);
+  return row;
+}
+live.nodes.slice(1, -1).forEach((node, i) => addPlug(node.name, node.id, history.nodes[i + 1].id));
+$("#add").onclick = () => {
+  addPlug("", "", "").querySelector(".name").focus();
+  refresh();
+};
+
+// Only the shipped templates supply mapping keys. Quote all user values as strings.
+function yaml(data, indent = "") {
+  const list = Array.isArray(data);
+  return Object.entries(data).map(([key, item]) => {
+    const prefix = indent + (list ? "-" : key + ":");
+    return typeof item === "object" ? prefix + "\n" + yaml(item, indent + "  ")
+      : prefix + " " + JSON.stringify(item);
+  }).join("\n");
+}
+
+function generate() {
+  const entries = [["total power", value("#power"), ["sensor"]], ["total energy", value("#energy"), ["sensor"]]];
+  const palette = live.nodes.slice(1, -1).map(node => node.color);
+  const plugs = Array.from(document.querySelectorAll(".row"), (row, i) => {
+    const read = key => row.querySelector("." + key).value.trim();
+    const name = read("name"), power = read("power"), energy = read("energy");
+    check(name.length && !/[\u0000-\u001f\u0085\u2028\u2029]/.test(name), "Enter a name for plug " + (i + 1) + ".");
+    entries.push([name + " power", power, ["sensor"]], [name + " energy", energy, ["sensor"]]);
+    return {name, power, energy, color: palette[i % palette.length]};
+  });
+  check(plugs.length, "Add at least one plug.");
+  validateSensors(entries);
+  const files = structuredClone(templates);
+  const [, chart, flow] = files["energy.yaml"].cards;
+  chart.entities = plugs.map(({name, energy, color}) => ({entity: energy, name, color}));
+  for (const [key, card] of [["power", files["power.yaml"]], ["energy", flow]]) {
+    const source = value("#" + key);
+    card.nodes = [{...card.nodes[0], id: source},
+      ...plugs.map(p => ({id: p[key], section: 1, name: p.name, color: p.color})),
+      card.nodes.at(-1)];
+    card.links = card.nodes.slice(1).map(node => ({source, target: node.id}));
+  }
+  return Object.fromEntries(Object.entries(files).map(([name, data]) => [name, yaml(data) + "\n"]));
+}
+
+function report(message, error = false) {
+  statusLine.textContent = message;
+  statusLine.classList.toggle("error", error);
+}
+
+function refresh() {
+  $("#guide").textContent = guides[file.value];
+  try {
+    output.value = generate()[file.value];
+    check(output.value.length > 0, "No output generated.");
+    report("Ready to export. Your entries stay in this tab.");
+  } catch (error) {
+    output.value = "";
+    report(error.message, true);
+  }
+  $("#download").disabled = $("#copy").disabled = !output.value;
+}
+
+for (const name of Object.keys(guides)) file.add(new Option(name, name));
+$("#settings").addEventListener("input", refresh);
+file.addEventListener("change", refresh);
+$("#download").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([output.value], {type:"text/plain;charset=utf-8"}));
+  a.download = file.value;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+};
+$("#copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(output.value);
+    report("Copied " + file.value + ".");
+  } catch {
+    output.focus();
+    output.select();
+    report("Text selected. Use your device’s Copy command.");
+  }
+};
+refresh();
+</script>
+</html>
