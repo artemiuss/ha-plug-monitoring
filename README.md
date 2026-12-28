@@ -9,6 +9,10 @@ Compare the total house load against individual smart plugs. The remaining flow 
 
 [Download the latest release](https://github.com/artemiuss/ha-plug-monitoring/releases/latest) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
+## Add a new plug
+
+[Preview registration with the CLI or Codex skill](docs/registration.md). Find already paired devices, check W and cumulative kWh sensors, then add one plug to the dashboard card or to both Sankey dashboards. Each save requires a reviewed preview code and a new backup file.
+
 ![Plug Monitoring with simulated readings](docs/preview.png)
 
 ## Dashboard card

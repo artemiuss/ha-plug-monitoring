@@ -44,12 +44,14 @@ jobs:
           set -euo pipefail
           mkdir dist
           cp power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js dist/
+          (cd skills && zip -q ../dist/ha-register-plug.zip ha-register-plug/{SKILL.md,agents/openai.yaml,scripts/register.cjs})
+          unzip -t dist/ha-register-plug.zip
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             grep -Fqx "## $GITHUB_REF_NAME" CHANGELOG.md
           fi
           cd dist
-          sha256sum power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js > SHA256SUMS.txt
+          sha256sum power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js ha-register-plug.zip > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: startsWith(github.ref, 'refs/tags/') && matrix.ha == '2026.12.3'
@@ -78,9 +80,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          sha256sum power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js | diff - SHA256SUMS.txt
+          sha256sum power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js ha-register-plug.zip | diff - SHA256SUMS.txt
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
           notes="[Changes]($url/CHANGELOG.md) · [Installation and rollback]($url/README.md)"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "$GITHUB_REF_NAME" --notes "$notes" \
-            power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js SHA256SUMS.txt
+            power.yaml energy.yaml discover.yaml setup.html ha-plug-monitoring.js ha-register-plug.zip SHA256SUMS.txt

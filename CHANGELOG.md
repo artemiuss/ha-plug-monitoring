@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0
+
+- Add an optional Node.js registration CLI and Codex skill for paired plugs.
+- Check sensor pairing, duplicate entries, dashboard drift and rollback before publishing.
+- Include the skill and CLI together in ha-register-plug.zip.
+
+[Compare with v0.6.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.6.0...v0.7.0)
+
 ## v0.6.0
 
 - Restrict the offline setup page to verified inline blocks. Exercise meter validation, text rendering, function coverage and both mobile themes.

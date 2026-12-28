@@ -1,0 +1,4 @@
+interface:
+  display_name: "Register a Home Assistant plug"
+  short_description: "Preview and add metered plugs to HA dashboards"
+  default_prompt: "Use $ha-register-plug to find new smart plugs and preview dashboard changes."

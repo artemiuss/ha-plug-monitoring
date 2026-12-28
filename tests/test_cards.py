@@ -37,6 +37,11 @@ def main():
     assert {e["entity"]: (e["name"], e["color"]) for e in chart["entities"]} == meters
     print("PASS power and history labels, meter lists and date selection")
     discovery = load_yaml(str(ROOT / "discover.yaml"))
+    subprocess.run(
+        ["node", str(ROOT / "tests/register.cjs")],
+        input=json.dumps(dict(live=live, history=load_yaml(str(ROOT / "energy.yaml")), discovery=discovery)),
+        text=True, check=True,
+    )
     assert "sensor.inverter_load_power" in discovery["entities"]
     subprocess.run(
         ["node", str(ROOT / "tests/discovery.cjs")],
