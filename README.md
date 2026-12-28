@@ -9,6 +9,20 @@ Compare the total house load against individual smart plugs. The remaining flow 
 
 ![Plug Monitoring with simulated readings](docs/preview.png)
 
+## Dashboard card
+
+![Plug Monitoring live preview with sample readings](docs/card.png)
+
+1. In Home Assistant Marketplace or HACS, add the custom repository **https://github.com/artemiuss/ha-plug-monitoring** under dashboard resources (Dashboard in HACS). Install the latest release and reload the browser. For a manual install, download [ha-plug-monitoring.js](https://github.com/artemiuss/ha-plug-monitoring/releases/latest/download/ha-plug-monitoring.js) into config/www and register **/local/ha-plug-monitoring.js** as a JavaScript module. Use just one installation method.
+2. Edit the dashboard, choose **Add card** and find **Plug Monitoring**. The card type is **custom:ha-plug-monitoring**.
+3. Review the suggested entities. **Detect sensors** replaces the draft selections. Adjust the fields, click **Apply settings**, inspect the preview and save. An invalid draft cannot replace a working configuration through Apply.
+
+Choose the whole-home load in watts. The editor suggests plug, socket and outlet power sensors paired with cumulative kWh meters by ID or shared device. Check every suggested pair and add missing plugs manually. The live view hides the remainder if a reading is missing or the sum exceeds the total. The built-in statistics graph needs long-term statistics and shows seven days of daily consumption.
+
+The new card works without third-party chart dependencies. The separate Sankey examples below still support custom flows and date selection.
+
+To roll back, remove this card from the view and uninstall its resource. The YAML examples are independent.
+
 ## Offline setup
 
 [Download setup.html](https://github.com/artemiuss/ha-plug-monitoring/releases/latest/download/setup.html) from the latest release and verify its checksum. Open the downloaded file in a recent desktop browser. It works offline, requires no token and makes no changes to Home Assistant. Save the output before closing the tab.
@@ -17,7 +31,7 @@ Enter both whole-home meters and a pair of sensors for each plug. Add or remove 
 
 ![Offline setup with example sensors](docs/setup.png)
 
-## Install
+## Install the YAML examples
 
 1. Install [Sankey Chart](https://github.com/MindFreeze/ha-sankey-chart) from your community store. The live example was rendered with v6.5.0.
 2. Paste [power.yaml](power.yaml) into a Manual card. Replace the total load sensor and all sample plug IDs in both nodes and links. Use watts throughout. Each load must be counted once.
