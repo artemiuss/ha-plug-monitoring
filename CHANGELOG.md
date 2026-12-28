@@ -1,0 +1,18 @@
+# Changelog
+
+## v0.2.0
+
+- Run checks against Home Assistant Core 2026.11.3 and 2026.12.3.
+- Test live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs.
+- Publish tested assets with SHA-256 checksums when a version tag passes CI.
+- Document upgrades, rollback, contributions and private security reporting.
+
+The packaged files match v0.1.0 byte for byte. Existing installations can keep their current configuration.
+
+[Compare with v0.1.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.1.0...v0.2.0)
+
+## v0.1.0
+
+Live power diagrams, a period selector, energy history and an optional Shelly discovery template.
+
+[Initial release](https://github.com/artemiuss/ha-plug-monitoring/releases/tag/v0.1.0)

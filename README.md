@@ -2,7 +2,10 @@
 
 Compare the total house load against individual smart plugs. The remaining flow is **Other Loads**. Switch to the history card to compare energy over a chosen period.
 
-[Download v0.1.0](https://github.com/artemiuss/ha-plug-monitoring/releases/tag/v0.1.0) · [MIT license](LICENSE)
+[![CI](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/artemiuss/ha-plug-monitoring)](https://github.com/artemiuss/ha-plug-monitoring/releases/latest)
+
+[Download the latest release](https://github.com/artemiuss/ha-plug-monitoring/releases/latest) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ![Plug Monitoring with simulated readings](docs/preview.png)
 
@@ -19,8 +22,18 @@ The example has 721 W total and 615 W across four plugs, leaving 106 W for other
 
 The screenshots use simulated readings. Third-party cards are separate dependencies and retain their own licenses.
 
+## Upgrade and rollback
+
+The packaged files match v0.1.0 byte for byte. Existing installations can keep their current configuration.
+
+Export the current cards from the dashboard editor. Compare the new YAML with your saved version, retaining entity IDs, names, colors and the shared collection key. Test on a separate view and compare totals for the same time range. To revert, paste back the saved YAML. No meter history needs to be deleted.
+
+## Verification
+
+CI checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+
 ## Home Assistant Power
 
 [Battery Tray](https://github.com/artemiuss/ha-battery-tray) · [Battery Forecast](https://github.com/artemiuss/ha-battery-forecast) · [Grid Load Manager](https://github.com/artemiuss/ha-grid-load-manager) · [Power-Aware Updates](https://github.com/artemiuss/ha-power-aware-updates) · **Plug Monitoring**
 
-[Browse the collection](https://github.com/artemiuss?tab=repositories&q=topic%3Aha-power-suite)
+[Browse the collection](https://github.com/search?q=user%3Aartemiuss+topic%3Aha-power-suite&type=repositories)
