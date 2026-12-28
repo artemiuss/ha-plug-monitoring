@@ -71,6 +71,32 @@ assert.equal(manifest.content_in_root,true);
       };
       return card.constructor.getStubConfig(extra).plugs.length;
     }),5);
+    assert.deepEqual(await page.evaluate(() => {
+      const states = {}, entities = {};
+      const add = (suffix, unit, device, state_class) => {
+        const id = "sensor." + suffix;
+        entities[id] = {device_id:device};
+        states[id] = {state:"1",attributes:{unit_of_measurement:unit,state_class}};
+      };
+      add("tapo_current_consumption","W","desk-wifi");
+      entities["sensor.tapo_current_consumption"].platform = "tplink";
+      entities["switch.desk"] = {device_id:"desk-wifi"};
+      states["switch.desk"] = {state:"on",attributes:{}};
+      for (const meter of ["today_s","this_month_s","total"]) {
+        add("tapo_" + meter + "_consumption","kWh","desk-wifi","total_increasing");
+      }
+      add("shellyplug_desk_power","W","desk");
+      add("shellyplug_desk_energy_returned","kWh","desk","total");
+      add("kasa_plug_power","W","kasa");
+      add("kasa_consumption","kWh","kasa","total_increasing");
+      add("kasa_instant","kWh","kasa","measurement");
+      add("strip_socket_a_power","W","strip");
+      add("strip_socket_b_power","W","strip");
+      add("strip_socket_b_energy","kWh","strip","total");
+      return card.constructor.getStubConfig({states,entities}).plugs.map(p => [p.power,p.energy]);
+    }),[["sensor.kasa_plug_power","sensor.kasa_consumption"],
+        ["sensor.strip_socket_b_power","sensor.strip_socket_b_energy"],
+        ["sensor.tapo_current_consumption","sensor.tapo_total_consumption"]]);
     assert.match(await text(),/106 W/);
     assert.equal(await page.evaluate(() => spec.entities.length),4);
     assert.equal(await page.evaluate(() => spec.entities[0].entity),"sensor.plug0_energy");

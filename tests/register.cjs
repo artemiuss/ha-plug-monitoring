@@ -20,6 +20,24 @@ const rows = inventory(states,registry);
 assert.deepEqual(rows,[{power,candidates:[energy]}]);
 assert.equal(plan(original,inventory(states,[])).report[0].status,'missing');
 assert.throws(()=>plan(original,rows,{...opts,energy:'sensor.other_meter'}),/Invalid/);
+const tapo = [state('switch.desk'),state('sensor.desk_current_consumption','W'),
+  ...['today_s','this_month_s','total'].map(k=>state('sensor.desk_'+k+'_consumption','kWh','total_increasing'))];
+const wifi = tapo.map(({entity_id})=>({entity_id,platform:'tplink',device_id:'wifi'}));
+assert.deepEqual(inventory(tapo,wifi),[{power:'sensor.desk_current_consumption',candidates:['sensor.desk_total_consumption']}]);
+assert.deepEqual(inventory(tapo.slice(0,-1),wifi)[0].candidates,[]);
+assert.deepEqual(inventory(tapo.slice(1),wifi),[]);
+const strip = ['a_power','b_power','a_energy','b_energy','returned_energy'].map(suffix =>
+  state('sensor.strip_plug_' + suffix, suffix.endsWith('power') ? 'W' : 'kWh', 'total'));
+const onStrip = strip.map(({entity_id}) => ({entity_id,device_id:'strip'}));
+const stripRows = inventory(strip,onStrip);
+assert.deepEqual(stripRows.map(r => r.candidates),[['sensor.strip_plug_a_energy'],['sensor.strip_plug_b_energy']]);
+const first = plan(original,stripRows,{power:strip[0].entity_id}).configs;
+assert.deepEqual(plan(first,stripRows).report.map(r => r.status),['registered','new']);
+const both = plan(first,stripRows,{power:strip[1].entity_id}).configs;
+assert.deepEqual(plan(both,stripRows).report.map(r => r.status),['registered','registered']);
+const partial = inventory(strip.slice(0,3),onStrip);
+assert.equal(plan(original,partial).report[1].status,'unresolved-channel');
+assert.throws(()=>plan(original,partial,{power:strip[1].entity_id}),/unresolved-channel/);
 const ambiguous = [{power,candidates:[energy,energy+'_other']}];
 assert.throws(()=>plan(original,ambiguous,opts),/Choose/);
 assert(plan(original,ambiguous,{...opts,energy}).configs);

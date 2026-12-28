@@ -168,21 +168,37 @@
 
   const palette = ["#217db6","#12998b","#e2a02f","#9771ce","#e57959"];
   function discover(hass) {
-    const watts = byUnit(hass, "W"), energy = byUnit(hass, "kWh");
-    const totals = watts.filter(id => /(?:load|home|house)_power$/.test(id));
+    const watts = byUnit(hass, "W").filter(id => {
+      const cls = hass.states[id].attributes.device_class;
+      return !cls || cls === "power";
+    });
+    const energy = byUnit(hass, "kWh").filter(id => {
+      const attrs = hass.states[id].attributes;
+      return (!attrs.device_class || attrs.device_class === "energy") &&
+        (!attrs.state_class || ["total", "total_increasing"].includes(attrs.state_class)) &&
+        !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id);
+    });
+    const totals = watts.filter(id => /(?:(?:load|home|house)_power|house_consumption|power_load_consumed)$/.test(id));
     const total = totals.length === 1 ? totals[0] : "";
     const plugs = [];
     const device = id => hass.entities?.[id]?.device_id;
     // Inverters and other whole-home meters can also expose switches.
+    const switches = new Set(Object.keys(hass.states).filter(id => id.startsWith("switch.")).map(device).filter(Boolean));
     const outlets = new Set(Object.keys(hass.states).filter(id =>
       id.startsWith("switch.") && hass.states[id].attributes.device_class === "outlet"
     ).map(device).filter(Boolean));
     for (const power of watts) {
-      if (totals.includes(power) || !(/plug|socket|outlet/.test(power) || outlets.has(device(power)))) continue;
+      const tplink = hass.entities?.[power]?.platform === "tplink" &&
+        power.endsWith("_current_consumption") && switches.has(device(power));
+      if (totals.includes(power) || !(/plug|socket|outlet/.test(power) || tplink || outlets.has(device(power)))) continue;
       const prefix = power.replace(/_(?:active_)?power$/, "");
-      const matches = energy.filter(id => id === prefix + "_energy" || id === prefix + "_total_energy");
+      const matches = energy.filter(id => tplink ?
+        id === power.replace(/_current_consumption$/, "_total_consumption") && device(id) === device(power) :
+        id === prefix + "_energy" || id === prefix + "_total_energy");
       const same = energy.filter(id => device(power) && device(power) === device(id));
-      const candidates = (matches.length ? matches : same).filter(id =>
+      const multiChannel = device(power) && watts.some(id =>
+        id !== power && device(power) === device(id));
+      const candidates = (matches.length || multiChannel || tplink ? matches : same).filter(id =>
         !device(power) || !device(id) || device(power) === device(id));
       if (candidates.length !== 1 || plugs.some(p => p.energy === candidates[0])) continue;
       const name = (hass.states[power].attributes.friendly_name || prefix.slice(7)).replace(/ (active )?power$/i, "");

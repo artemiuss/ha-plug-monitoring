@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.1
+
+- Pair TP-Link consumption meters and avoid cross-channel assignments or returned energy in card and CLI discovery.
+- Add browser compatibility tests, an installation checklist and HACS validation.
+
+[Compare with v0.7.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.7.0...v0.7.1)
+
 ## v0.7.0
 
 - Add an optional Node.js registration CLI and Codex skill for paired plugs.

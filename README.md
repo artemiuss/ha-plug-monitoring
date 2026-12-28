@@ -1,13 +1,23 @@
 # Plug Monitoring
 
-[Project catalog](https://artemiuss.github.io/ha-power-suite/)
+[Project catalog](https://artemiuss.github.io/ha-power-suite/) · [Installation diagnostics](https://github.com/artemiuss/ha-power-suite/blob/main/docs/diagnostics.md)
 
 Compare the total house load against individual smart plugs. The remaining flow is **Other Loads**. Switch to the history card to compare energy over a chosen period.
 
 [![CI](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml)
+[![HACS validation](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/hacs.yml)
 [![Release](https://img.shields.io/github/v/release/artemiuss/ha-plug-monitoring)](https://github.com/artemiuss/ha-plug-monitoring/releases/latest)
 
 [Download the latest release](https://github.com/artemiuss/ha-plug-monitoring/releases/latest) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+
+## Sensor compatibility
+
+The browser tests use synthetic sensors modeled on [Home Assistant's TP-Link fixtures](https://github.com/home-assistant/core/blob/2026.12.3/tests/components/tplink/snapshots/test_sensor.ambr) and [Shelly fixtures](https://github.com/home-assistant/core/blob/2026.12.3/tests/components/shelly/snapshots/test_sensor.ambr). Physical hardware can expose different entities.
+
+- For a metered TP-Link device with a switch, discovery pairs current consumption in W with total consumption in kWh on the same device. Check the entity registry if the total is disabled. Daily and monthly totals can reset.
+- For a Shelly-style meter, choose imported energy. Automatic pairing excludes returned and exported energy.
+- For a power strip, use matching channel prefixes such as `strip_socket_a_power` and `strip_socket_a_energy`. A shared device ID alone cannot identify which channel to use. Review each channel and avoid counting the strip total too.
+- Wh meters and kW power readings need conversion before use. No plug firmware or network pairing is involved.
 
 ## Add a new plug
 

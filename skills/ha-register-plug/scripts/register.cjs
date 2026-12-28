@@ -14,6 +14,10 @@ const digest = data => createHash('sha256').update(JSON.stringify(data)).digest(
 
 function inventory(states, registry) {
   const devices = new Map(registry.map(row => [row.entity_id, row.device_id]));
+  const switches = new Set(states.filter(s => s.entity_id.startsWith('switch.'))
+    .map(s => devices.get(s.entity_id)).filter(Boolean));
+  const tplink = new Set(registry.filter(row => row.platform === 'tplink' &&
+    row.entity_id.endsWith('_current_consumption') && switches.has(row.device_id)).map(row => row.entity_id));
   const outlets = new Set(states.filter(s => s.entity_id.startsWith('switch.') &&
     s.attributes.device_class === 'outlet').map(s => devices.get(s.entity_id)).filter(Boolean));
   const meters = states.filter(s => sensor.test(s.entity_id));
@@ -21,14 +25,26 @@ function inventory(states, registry) {
     a.unit_of_measurement === 'kWh' && ['total', 'total_increasing'].includes(a.state_class) &&
     (!a.device_class || a.device_class === 'energy') &&
     !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id));
-  return meters.filter(({entity_id:id, attributes:a}) =>
+  const watts = meters.filter(({entity_id:id, attributes:a}) =>
     a.unit_of_measurement === 'W' && (!a.device_class || a.device_class === 'power') &&
-    (/plug|outlet|socket/.test(id) || outlets.has(devices.get(id))) &&
-    !/(?:load|home|house)_power$/.test(id)
-  ).map(({entity_id:power}) => {
+    (/plug|outlet|socket/.test(id) || tplink.has(id) || outlets.has(devices.get(id))) &&
+    !/(?:(?:load|home|house)_power|house_consumption|power_load_consumed)$/.test(id)
+  );
+  return watts.map(({entity_id:power}) => {
     const device = devices.get(power);
     const candidates = energy.filter(e => device && devices.get(e.entity_id) === device);
-    return {power, candidates:candidates.map(e => e.entity_id).sort()};
+    const ids = candidates.map(e => e.entity_id).sort();
+    if (tplink.has(power)) {
+      const total = power.replace(/_current_consumption$/, "_total_consumption");
+      return {power, candidates:ids.filter(id => id === total)};
+    }
+    // A shared device ID alone cannot identify an outlet on a metered strip.
+    if (device && watts.some(e => e.entity_id !== power && devices.get(e.entity_id) === device)) {
+      const prefix = power.replace(/_(?:active_)?power$/, "");
+      const exact = ids.filter(id => id === prefix + "_energy" || id === prefix + "_total_energy");
+      return {power, candidates:exact, shared:!exact.length && ids.length > 0};
+    }
+    return {power, candidates:ids};
   }).sort((a,b) => a.power.localeCompare(b.power));
 }
 
@@ -119,11 +135,12 @@ function targets(configs) {
 function plan(original, inventoryRows, options = {}) {
   const configs = structuredClone(original);
   const target = targets(configs);
-  const report = inventoryRows.map(({power,candidates}) => {
+  const report = inventoryRows.map(({power,candidates,shared}) => {
     const matched = candidates.filter(id => target.energy.has(id));
     const present = target.power.has(power);
     let status = 'new';
     if (target.dynamic && !shelly.test(power)) status = 'unsupported';
+    else if (shared) status = 'unresolved-channel';
     else if (!candidates.length) status = 'missing';
     else if (present || matched.length) {
       const paired = !target.pairs || target.pairs.some(p => p.power === power && matched.includes(p.energy));
