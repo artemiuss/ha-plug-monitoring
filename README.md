@@ -1,6 +1,6 @@
 # Plug Monitoring
 
-**English** · [Русский](README.ru.md) · [Project catalog](https://artemiuss.github.io/ha-power-suite/)
+[Project catalog](https://artemiuss.github.io/ha-power-suite/)
 
 Compare the total house load against individual smart plugs. The remaining flow is **Other Loads**. Switch to the history card to compare energy over a chosen period.
 
