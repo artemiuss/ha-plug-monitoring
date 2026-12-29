@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.0
+
+- Rank the three highest energy users over the last 24 hours and seven days.
+- Flag unusually high daily consumption against each plug's recent median.
+- Estimate standby power, observed hours and energy from sustained low-load periods.
+- Keep the rankings available when the whole-home reading is offline. Show coverage when statistics are incomplete.
+- Add browser tests and refresh desktop and mobile previews. Existing card settings still work.
+
+[Compare with v0.7.1](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.7.1...v0.8.0)
+
 ## v0.7.1
 
 - Pair TP-Link consumption meters and avoid cross-channel assignments or returned energy in card and CLI discovery.

@@ -26,6 +26,15 @@
     .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     .panel{padding:15px;border-radius:12px;background:var(--secondary-background-color,#eff6f8);margin:14px 0}
     details{margin:12px 0}summary{cursor:pointer;margin-bottom:10px}
+    h3,h4{margin:0;font-weight:600;font-size:15px}
+    h3{font-size:17px}
+    .heading{border-top:1px solid var(--divider-color,#e4edf1);margin:20px 0 12px;padding-top:14px;flex-wrap:wrap}
+    .ranks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px}
+    .ranking .line,.insights .line{margin-top:7px;font-size:14px}
+    .ranking .track{height:5px;margin-top:3px}
+    .ranking small,.insights small{margin-top:3px}
+    .insights h4~h4,.note{margin-top:14px}
+    .insights{margin-bottom:0}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
   function node(tag, text, cls) {
@@ -135,12 +144,17 @@
   class Card extends HTMLElement {
     static getConfigElement() { return document.createElement(type + "-editor"); }
     static getStubConfig(hass) { return discover(hass ?? {states:{}}); }
-    getCardSize() { return 5; }
+    getCardSize() { return 12; }
     constructor() { super(); this.attachShadow({mode:"open"}); }
     connectedCallback() { this.render(); }
 
+    disconnectedCallback() {
+      clearTimeout(this.refresh);
+      this.insights = null;
+    }
     setConfig(config) {
-
+      clearTimeout(this.refresh);
+      this.insights = null;
       this.graph?.remove?.();
       this.graph = null;
       this.config = config;
@@ -242,6 +256,171 @@
       editor.render();
     }));
   }
+  const hour = 3600000;
+  function median(values) {
+    const sorted = [...values].sort((a,b) => a-b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid-1] + sorted[mid]) / 2;
+  }
+
+  // Index by elapsed hour so missing, duplicate or partial buckets never shift a window.
+  function hourly(rows, end, count) {
+    const slots = Array(count).fill(null);
+    if (!Array.isArray(rows)) return slots;
+    for (const row of rows) {
+      if (!Number.isFinite(row?.start) || row.end !== row.start + hour) continue;
+      const index = count + (row.start - end) / hour;
+      if (Number.isInteger(index) && index >= 0 && index < count)
+        slots[index] = slots[index] === null ? row : undefined;
+    }
+    return slots;
+  }
+
+  function consumption(rows, end) {
+    // Recorder sum already accounts for resets of total_increasing sensors.
+    const sums = hourly(rows,end,169).map(row => row?.sum);
+    const days = Array.from({length:7}, (_,day) => {
+      const start = day * 24;
+      for (let i = start; i <= start + 24; i++) {
+        if (!Number.isFinite(sums[i]) || (i > start && sums[i] < sums[i-1])) return null;
+      }
+      return sums[start + 24] - sums[start];
+    });
+    const day = days[6];
+    const week = days.every(Number.isFinite) ? sums[168] - sums[0] : null;
+    const previous = days.slice(0,6).filter(Number.isFinite);
+    if (day === null || previous.length < 4) return {day,week,high:null};
+    const baseline = median(previous);
+    const mad = median(previous.map(value => Math.abs(value - baseline)));
+    const high = day - baseline > Math.max(0.1,baseline * 0.5,mad * 3) + 1e-9;
+    return {day,week,high,baseline};
+  }
+
+  function standby(rows, end) {
+    const power = hourly(rows,end,168).map(row => {
+      if (!row || ![row.min,row.mean,row.max].every(Number.isFinite) ||
+          row.min < 0 || row.min > row.mean + 1e-9 || row.mean > row.max + 1e-9) return null;
+      return row;
+    });
+    const valid = power.filter(Boolean);
+    if (valid.length < 48) return null;
+    const low = row => row && row.min >= 0.3 && row.max <= 15 &&
+      row.max - row.min <= Math.max(0.5,row.mean * 0.2);
+    const candidates = valid.filter(low);
+    if (candidates.length < 6) return false;
+    const level = median(candidates.map(row => row.mean));
+    // Require a distinct active state. A constant small load alone is ambiguous.
+    if (valid.filter(row => row.mean >= Math.max(25,level * 3)).length < 2) return false;
+    let run = 0;
+    const observed = [], days = new Set();
+    for (let i = 0; i < power.length; i++) {
+      const row = power[i];
+      if (!low(row) || Math.abs(row.mean - level) > Math.max(0.3,level * 0.2)) {
+        run = 0;
+        continue;
+      }
+      run++;
+      if (run < 3) continue;
+      for (let j = run === 3 ? i-2 : i; j <= i; j++) {
+        observed.push(power[j].mean);
+        days.add(Math.floor(j / 24));
+      }
+    }
+    if (observed.length < 6 || days.size < 2) return false;
+    const wh = observed.reduce((sum,n) => sum+n,0);
+    return {watts:wh / observed.length, hours:observed.length, wh};
+  }
+
+  async function loadInsights(card, request) {
+    const {plugs} = card.config;
+    const {end} = request;
+    await Promise.resolve();
+    if (card.insights !== request) return;
+    try {
+      const stats = await card.ha.callWS({
+        type:"recorder/statistics_during_period", period:"hour",
+        statistic_ids:plugs.flatMap(p => [p.energy,p.power]),
+        start_time:new Date(end - 169 * hour).toISOString(), end_time:new Date(end).toISOString(),
+        types:["sum","min","mean","max"], units:{energy:"kWh",power:"W"}
+      });
+      if (card.insights !== request) return;
+      request.rows = plugs.map((plug,i) => ({
+        name:plug.name, color:palette[i % palette.length],
+        ...consumption(stats[plug.energy],end), idle:standby(stats[plug.power],end)
+      }));
+    } catch {
+      if (card.insights !== request) return;
+      request.failed = true;
+      clearTimeout(card.refresh);
+      card.refresh = setTimeout(() => {
+        card.insights = null;
+        card.render();
+      },5 * 60000);
+    }
+    card.render();
+  }
+
+  function kwh(value) {
+    return value > 0 && value < 0.01 ? "<0.01 kWh" : value.toFixed(2) + " kWh";
+  }
+
+  function coverage(section, rows, count, history) {
+    if (count === rows.length) return;
+    const message = rows.length === 1 ? "Waiting for " + history :
+      count + " of " + rows.length + " plugs with " + history;
+    section.append(node("small",message));
+  }
+
+  function ranking(rows, key, label) {
+    const ranked = rows.filter(row => row[key] !== null).sort((a,b) => b[key] - a[key]);
+    const section = group("ranking",node("h4",label));
+    for (const row of ranked.slice(0,3)) {
+      section.append(group("line",node("span",row.name),node("b",kwh(row[key]))),
+        bar(ranked[0][key] ? 100 * row[key] / ranked[0][key] : 0,row.color));
+    }
+    coverage(section,rows,ranked.length,"complete history");
+    return section;
+  }
+
+  function showInsights(card, body) {
+    // Allow Recorder five minutes to finish the hour, even on a quiet dashboard.
+    const now = Date.now(), grace = 5 * 60000;
+    const end = Math.floor((now - grace) / hour) * hour;
+    if (card.insights?.end !== end) {
+      clearTimeout(card.refresh);
+      const request = card.insights = {end};
+      card.refresh = setTimeout(() => card.render(),end + hour + grace - now);
+      void loadInsights(card,request);
+    }
+    const {rows,failed} = card.insights;
+    if (!rows) {
+      body.append(node("small",failed ? "Plug statistics unavailable. Check Recorder access." :
+        "Loading plug statistics…","note"));
+      return;
+    }
+    const when = new Date(end).toLocaleString("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+    body.append(group("line heading",node("h3","Top energy users"),node("small","Through " + when)),
+      group("ranks",ranking(rows,"day","Last 24 hours"),ranking(rows,"week","Last 7 days")));
+    const panel = group("panel insights",node("h4","Unusually high use · 24 h"));
+    const comparable = rows.filter(r => r.high !== null);
+    for (const row of comparable.filter(r => r.high)) {
+      panel.append(group("line",node("span",row.name),node("b",kwh(row.day))),
+        node("small","Usual daily median " + kwh(row.baseline)));
+    }
+    if (comparable.length && !comparable.some(r => r.high)) panel.append(node("small","No unusual increases."));
+    coverage(panel,rows,comparable.length,"enough daily history");
+    panel.append(node("h4","Estimated standby · 7 days"));
+    const detected = rows.filter(r => r.idle).sort((a,b) => b.idle.wh - a.idle.wh);
+    for (const {name,idle} of detected) {
+      panel.append(group("line",node("span",name),node("b",idle.watts.toFixed(1) + " W")),
+        node("small",kwh(idle.wh / 1000) + " over " + idle.hours + " low-load hours"));
+    }
+    const measured = rows.filter(r => r.idle !== null).length;
+    if (measured && !detected.length) panel.append(node("small","No consistent standby pattern."));
+    coverage(panel,rows,measured,"enough power history");
+    body.append(panel);
+  }
+
   async function createGraph(card) {
     const config = card.config;
     card.graph = "loading";
@@ -263,8 +442,9 @@
   function display(card, body, head) {
     const c = card.config, h = card.ha;
     const total = reading(h,c.total);
-    check(total !== null && total >= 0, "Whole-home meter unavailable.");
-    head.append(node("b",Math.round(total) + " W","accent"));
+    const hasTotal = total !== null && total >= 0;
+    if (hasTotal) head.append(node("b",Math.round(total) + " W","accent"));
+    else body.append(node("small","Whole-home meter unavailable.","warn"));
     let sum = 0, missing = false;
     const rows = c.plugs.map((plug,i) => {
       const value = reading(h,plug.power);
@@ -272,14 +452,15 @@
       else sum += value;
       return {name:plug.name, value, color:palette[i % palette.length]};
     });
-    if (!missing && total >= sum) rows.push({name:"Other loads",value:total-sum,color:"#90a0ae"});
+    if (hasTotal && !missing && total >= sum) rows.push({name:"Other loads",value:total-sum,color:"#90a0ae"});
     for (const {name,value,color} of rows) {
       const valid = value !== null && value >= 0;
       body.append(group("line",node("span",name),node("b",valid ? Math.round(value) + " W" : "Unavailable")));
       if (valid) body.append(bar(100 * value / Math.max(total,sum,1),color));
     }
-    if (missing || sum > total) body.append(node("p",missing ? "Remainder hidden until all plugs report." :
+    if (hasTotal && (missing || sum > total)) body.append(node("p",missing ? "Remainder hidden until all plugs report." :
       "Plug readings exceed the total. Check meter assignments and sampling times.","warn"));
+    showInsights(card,body);
     if (!card.graph) void createGraph(card);
     if (typeof card.graph === "string") {
       body.append(node("p",card.graph === "loading" ? "Loading history…" : "History unavailable."));
@@ -294,7 +475,7 @@
     customElements.define(type + "-editor", Editor);
     customElements.define(type, Card);
     window.customCards = window.customCards || [];
-    window.customCards.push({type, name:title, description:"Compare live power and a week of plug energy readings.", preview:true,
+    window.customCards.push({type, name:title, description:"Rank plug energy use, spot unusual increases and estimate standby power.", preview:true,
       documentationURL:"https://github.com/artemiuss/" + type});
   }
 })();

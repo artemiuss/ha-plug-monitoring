@@ -48,6 +48,29 @@ assert.equal(manifest.content_in_root,true);
         "sensor.plug_wrong_energy":{device_id:"b"}
       };
       window.config = {type:"custom:" + type,...Card.getStubConfig(ha)};
+      Date.now = () => Date.parse("2026-12-02T18:30:00Z");
+      window.requests = [];
+      window.sample = request => {
+        const start = Date.parse(request.start_time), hour = 3600000;
+        const stats = {};
+        for (const [j,plug] of config.plugs.entries()) {
+          let sum = 1000 - 100 * j;
+          stats[plug.power] = [];
+          stats[plug.energy] = [];
+          for (let i = 0; i <= 168; i++) {
+            const bucket = {start:start+i*hour,end:start+(i+1)*hour};
+            const mean = [i > 144 ? 150 : 37.5,100,50,(i-1)%24 < 16 ? 3.5 : 70][j];
+            stats[plug.power].push({...bucket,min:mean-0.1,mean,max:mean+0.1});
+            sum += mean / 1000;
+            stats[plug.energy].push({...bucket,state:i < 100 ? sum : sum-500,sum});
+          }
+        }
+        return stats;
+      };
+      ha.callWS = async request => {
+        requests.push(request);
+        return sample(request);
+      };
       window.card = new Card();
       card.setConfig(config);
       card.hass = ha;
@@ -100,6 +123,26 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await text(),/106 W/);
     assert.equal(await page.evaluate(() => spec.entities.length),4);
     assert.equal(await page.evaluate(() => spec.entities[0].entity),"sensor.plug0_energy");
+    const [request] = await page.evaluate(() => requests);
+    assert.equal(request.type,"recorder/statistics_during_period");
+    assert.equal(request.period,"hour");
+    assert.equal(request.start_time,"2026-11-25T17:00:00.000Z");
+    assert.equal(request.end_time,"2026-12-02T18:00:00.000Z");
+    assert.deepEqual(request.units,{energy:"kWh",power:"W"});
+    assert.deepEqual(request.types,["sum","min","mean","max"]);
+    assert.deepEqual(request.statistic_ids,await page.evaluate(() => config.plugs.flatMap(p => [p.energy,p.power])));
+    const rankings = () => page.evaluate(() => Array.from(card.shadowRoot.querySelectorAll(".ranking"),
+      section => Array.from(section.querySelectorAll(".line"),line => line.textContent)));
+    assert.deepEqual(await rankings(),[
+      ["Office3.60 kWh","Kitchen2.40 kWh","Laundry1.20 kWh"],
+      ["Kitchen16.80 kWh","Office9.00 kWh","Laundry8.40 kWh"]
+    ]);
+    assert.match(await text(),/Usual daily median 0.90 kWh/);
+    assert.match(await text(),/3.5 W\s+0.39 kWh over 112 low-load hours/);
+    if (process.env.CARD_PNG) {
+      await page.setViewportSize({width:640,height:1000});
+      await page.locator(type).screenshot({path:process.env.CARD_PNG});
+    }
     // Render the shipped component at a narrow viewport in both color schemes.
     const host = page.locator(type);
     for (const mode of ["light","dark"]) {
@@ -115,7 +158,114 @@ assert.equal(manifest.content_in_root,true);
         await host.screenshot({path:path.join(process.env.GALLERY, type + "-" + mode + ".png")});
       }
     }
-    if (process.env.CARD_PNG) await page.locator(type).screenshot({path:process.env.CARD_PNG});
+    await page.evaluate(() => {
+      ha.states[config.total].state = "unavailable";
+      card.hass = ha;
+    });
+    assert.match(await text(),/Whole-home meter unavailable/);
+    assert.doesNotMatch(await text(),/Other loads|exceed/);
+    assert.equal((await rankings())[1][0],"Kitchen16.80 kWh");
+    await page.evaluate(() => {
+      ha.states[config.total].state = "721";
+      Date.now = () => Date.parse("2026-12-02T19:03:00Z");
+      card.hass = ha;
+    });
+    assert.equal(await page.evaluate(() => requests.length),1);
+    await page.evaluate(() => {
+      Date.now = () => Date.parse("2026-12-02T19:06:00Z");
+      card.hass = ha;
+    });
+    assert.equal(await page.evaluate(() => requests[1].end_time),"2026-12-02T19:00:00.000Z");
+    // Losing the middle of a day invalidates that window, even with both endpoints.
+    await page.evaluate(() => {
+      ha.callWS = async request => {
+        const stats = sample(request), [office,kitchen,laundry,studio] = config.plugs;
+        stats[office.energy].splice(150,1);
+        stats[kitchen.energy][5].sum = null;
+        stats[laundry.energy][160].sum = 0;
+        stats[studio.energy].push(stats[studio.energy][161]);
+        // Two hours between gaps never count as a sustained low state.
+        stats[studio.power] = stats[studio.power].filter((_,i) => i%3);
+        return stats;
+      };
+      card.setConfig(config);
+    });
+    assert.deepEqual(await rankings(),[["Kitchen2.40 kWh"],[]]);
+    assert.match(await text(),/No consistent standby pattern/);
+    assert.match(await text(),/1 of 4 plugs with enough daily history/);
+    assert.doesNotMatch(await text(),/Usual daily median|low-load hours/);
+    // Preserve valid recent energy but suppress comparisons with too little history.
+    await page.evaluate(() => {
+      ha.callWS = async request => {
+        const stats = sample(request);
+        for (const p of config.plugs) {
+          stats[p.energy] = stats[p.energy].slice(-97).reverse();
+          stats[p.power] = stats[p.power].slice(-47);
+        }
+        return stats;
+      };
+      card.setConfig(config);
+    });
+    assert.equal((await rankings())[0][0],"Office3.60 kWh");
+    assert.match(await text(),/0 of 4 plugs with enough daily history/);
+    assert.match(await text(),/0 of 4 plugs with enough power history/);
+    assert.doesNotMatch(await text(),/No unusual|Usual daily median|No consistent|low-load hours/);
+    await page.evaluate(() => {
+      ha.callWS = async request => {
+        const stats = sample(request);
+        for (const [i,p] of config.plugs.entries()) {
+          // Constant low load, off, one spike and unstable low load.
+          for (const [j,row] of stats[p.power].entries()) {
+            const mean = i === 1 ? 0 : (i === 2 && j === 99 || i === 3 && j > 150) ? 100 : 3;
+            Object.assign(row,{min:mean,mean,max:i === 3 ? 200 : mean});
+          }
+          // A single past outlier must not drive the baseline.
+          if (i === 0) for (const row of stats[p.energy].slice(22)) row.sum += 20;
+        }
+        return stats;
+      };
+      card.setConfig(config);
+    });
+    assert.match(await text(),/Usual daily median 0.90 kWh/);
+    assert.match(await text(),/No consistent standby pattern/);
+    assert.doesNotMatch(await text(),/low-load hours/);
+    // A variable baseline, small changes near zero and the threshold itself are quiet.
+    await page.evaluate(() => {
+      ha.callWS = async request => {
+        const stats = sample(request);
+        const amounts = [[1,4,1,4,1,4,5],[0,0,0,0,0,0,0.09],[1,1,1,1,1,1,1.5],[0,0,0,0,0,0,0]];
+        for (const [i,p] of config.plugs.entries()) {
+          let sum = 0;
+          stats[p.energy].forEach((row,j) => {
+            if (j) sum += amounts[i][Math.floor((j-1)/24)] / 24;
+            row.sum = sum;
+          });
+        }
+        return stats;
+      };
+      card.setConfig(config);
+    });
+    assert.match(await text(),/No unusual increases/);
+    assert.doesNotMatch(await text(),/Usual daily median/);
+    // An old request may finish after a configuration change.
+    await page.evaluate(() => {
+      ha.callWS = request => new Promise(resolve => { window.finish = () => resolve(sample(request)); });
+      card.setConfig(config);
+    });
+    await page.evaluate(() => {
+      ha.callWS = async () => { throw Error("denied"); };
+      card.setConfig(config);
+      finish();
+    });
+    assert.match(await text(),/Plug statistics unavailable/);
+    assert.match(await text(),/106 W/);
+    assert.deepEqual(await rankings(),[]);
+    await page.evaluate(() => {
+      ha.callWS = async request => sample(request);
+      card.setConfig(config);
+    });
+    assert.equal((await rankings())[0].length,3);
+    console.log("PASS hourly rankings, usage alerts, standby, partial data and stale replies");
     await page.evaluate(() => {
       ha.states["sensor.plug0_power"].state = "unavailable";
       card.hass = ha;
