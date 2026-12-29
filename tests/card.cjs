@@ -313,6 +313,267 @@ assert.equal(manifest.content_in_root,true);
     await page.getByLabel("Power (W)",{exact:true}).first().selectOption("sensor.plug1_power");
     assert(await apply.isDisabled());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    // Appliance cycles: bucket i starts i*5 minutes after 18:25 on the previous day.
+    await page.evaluate(() => {
+      const loads = {
+        Fridge:i => (i+6)%12 < 4 ? 80 : 1,
+        Washer:i => i < 276 ? 0.5 : i < 280 ? 2000 : i === 280 ? 5 : 200,
+        Dishwasher:i => i >= 180 && i < 204 && i !== 190 ? 240 : 0,
+        Kettle:i => i === 150 ? 1200 : 0,
+        Server:i => i > 60 && i < 64 ? 0 : i === 120 ? null : 100 + i%9,
+        Router:i => i >= 50 && i < 54 ? 0 : 12,
+        "Air conditioner":i => i%20 < 10 ? 200 : 900,
+        Printer:i => i === 200 ? 8 : i < 100 || i > 110 ? 2 : i%3 ? 60 : 8,
+        "Interrupted dryer":i => i === 105 ? null : i >= 100 && i <= 110 ? 500 : 1,
+        "Overnight lamp":i => i <= 20 ? 40 : 0,
+        "Lost plug":i => i > 284 ? null : 1,
+        "Unrecorded plug":() => null,
+        "New plug":i => i < 258 ? null : 1,
+        Unused:() => 0,
+        "Phone charger":i => i === 90 ? 20 : 3,
+        "Desk fan":i => i >= 100 && i < 112 ? 9 : 2,
+        Heater:i => i === 199 ? null : i < 199 ? 0 : 1000,
+        "Noisy meter":() => -0.2
+      };
+      const zero = Date.parse("2026-12-01T18:25:00Z"), slot = 300000;
+      const states = {"sensor.home":{state:"3000",attributes:{unit_of_measurement:"W"}}};
+      window.cycleConfig = {total:"sensor.home",plugs:Object.keys(loads).map((name,i) => {
+        const plug = {name,power:"sensor.p" + i,energy:"sensor.e" + i};
+        states[plug.power] = {state:"10",attributes:{unit_of_measurement:"W"}};
+        states[plug.energy] = {state:"1",attributes:{unit_of_measurement:"kWh"}};
+        if (name === "Desk fan") plug.cycle_watts = 6;
+        return plug;
+      })};
+      window.cycleRequests = [];
+      window.cycleStats = request => {
+        const from = (Date.parse(request.start_time) - zero) / slot, to = (Date.parse(request.end_time) - zero) / slot;
+        return Object.fromEntries(cycleConfig.plugs.map(({name,power}) => {
+          const rows = [];
+          for (let i = from; i < to; i++) {
+            const mean = loads[name](i);
+            if (mean !== null) rows.push({start:zero+i*slot,end:zero+(i+1)*slot,mean});
+          }
+          return [power,rows];
+        }).filter(([,rows]) => rows.length));
+      };
+      window.cycleHass = {states,callWS:async request => {
+        if (request.period === "hour") return {};
+        cycleRequests.push(request);
+        return cycleStats(request);
+      }};
+      Date.now = () => Date.parse("2026-12-02T18:30:00Z");
+      document.body.replaceChildren();
+      document.body.style.cssText = "margin:12px;background:#eff4f7";
+      window.probe = document.createElement(card.localName);
+      probe.setConfig(cycleConfig);
+      probe.hass = cycleHass;
+      document.body.append(probe);
+    });
+    const toggle = page.locator(".cycles summary");
+    const cycleText = () => page.locator(".cycles").innerText();
+    const cycles = () => page.evaluate(() => Object.fromEntries(
+      Array.from(probe.shadowRoot.querySelectorAll(".cycles .line"),line => {
+        const [name,status] = Array.from(line.children,el => el.textContent);
+        const strip = line.nextElementSibling;
+        return [name,strip.matches(".strip") ? [status,strip.nextElementSibling.textContent] : [status]];
+      })));
+    const fetched = () => page.evaluate(() => cycleRequests.length);
+    const at = (time, hass = "cycleHass") => page.evaluate(([time,hass]) => {
+      Date.now = () => Date.parse(time);
+      probe.hass = window[hass];
+    },[time,hass]);
+    // Collapsed by default and nothing is requested until the section opens.
+    assert.match(await cycleText(),/Open to check/);
+    assert.equal(await fetched(),0);
+    await toggle.click();
+    await page.getByText("2 running").waitFor();
+    assert.match(await cycleText(),/2 running · 24 hours through 18:25/);
+    const expected = {
+      Washer:["Running 1 h","Since 17:25, 0.78 kWh so far"],
+      Heater:["Running over 7 h 20 min","7.33 kWh observed"],
+      Fridge:["Standby 1.0 W","24 cycles, typically 20 min and 27 Wh · about every 1 h"],
+      Dishwasher:["Off","1 cycle, 09:25–11:25, 2 h, 0.46 kWh"],
+      Kettle:["Off","1 cycle, 06:55–07:00, 5 min, 0.10 kWh"],
+      Printer:["Standby 2.0 W","1 cycle, 02:45–03:40, 55 min, 42 Wh"],
+      "Interrupted dryer":["Standby 1.0 W","2 partial"],
+      "Overnight lamp":["Off","1 partial"],
+      "Desk fan":["Standby 2.0 W","1 cycle, 02:45–03:45, 1 h, 9 Wh"],
+      Server:["Always on 104 W"],
+      Router:["Always on 12.0 W"],
+      "Air conditioner":["Always on 540 W"],
+      "Lost plug":["No recent data"],
+      "Unrecorded plug":["No data"],
+      "New plug":["Not enough history"],
+      Unused:["Off"],
+      "Phone charger":["Standby 3.0 W"],
+      "Noisy meter":["Off"]
+    };
+    assert.deepEqual(await cycles(),expected);
+    assert.deepEqual(Object.keys(await cycles()),Object.keys(expected));
+    const [first] = await page.evaluate(() => cycleRequests);
+    assert.deepEqual(first,{type:"recorder/statistics_during_period",period:"5minute",
+      statistic_ids:await page.evaluate(() => cycleConfig.plugs.map(p => p.power)),
+      start_time:"2026-12-01T18:25:00.000Z",end_time:"2026-12-02T18:25:00.000Z",types:["mean"],units:{power:"W"}});
+    for (const width of [320,360,640]) {
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(() => {
+        const el = probe.shadowRoot.querySelector(".cycles");
+        return el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+      }));
+    }
+    await page.setViewportSize({width:360,height:900});
+    const tall = await page.locator(".cycles").evaluate(el => el.offsetHeight);
+    assert(tall < 1000,"18 plugs take " + tall + " px");
+    if (process.env.GALLERY)
+      await page.locator(".cycles").screenshot({path:path.join(process.env.GALLERY,"cycles-18.png")});
+    // Live updates keep the section, its focus and the cached statistics.
+    await toggle.focus();
+    await at("2026-12-02T18:30:30Z");
+    assert.equal(await page.evaluate(() => probe.shadowRoot.activeElement?.tagName),"SUMMARY");
+    await toggle.click();
+    await page.waitForTimeout(50);
+    await at("2026-12-02T18:30:40Z");
+    await toggle.click();
+    await page.waitForTimeout(50);
+    assert.equal(await fetched(),1);
+    // The next period only requests the last hour and extends the cache.
+    await at("2026-12-02T18:31:30Z");
+    await page.getByText("through 18:30").waitFor();
+    assert.equal(await fetched(),2);
+    assert.equal(await page.evaluate(() => cycleRequests[1].start_time),"2026-12-02T17:25:00.000Z");
+    assert.equal(await page.evaluate(() => cycleRequests[1].end_time),"2026-12-02T18:30:00.000Z");
+    const later = await cycles();
+    assert.deepEqual(later.Washer,["Running 1 h 5 min","Since 17:25, 0.80 kWh so far"]);
+    assert.deepEqual(later.Dishwasher,expected.Dishwasher);
+    // A failed update keeps earlier results and waits for the next period.
+    await page.evaluate(() => {
+      window.failingHass = {...cycleHass,callWS:async request => { cycleRequests.push(request); throw Error("denied"); }};
+    });
+    await at("2026-12-02T18:36:30Z","failingHass");
+    await page.getByText("Update failed · 24 hours through 18:30").waitFor();
+    await at("2026-12-02T18:36:40Z","failingHass");
+    assert.equal(await page.evaluate(() => cycleRequests.filter(r => r.period === "5minute").length),3);
+    assert.deepEqual((await cycles()).Washer,later.Washer);
+    // A reply for a replaced configuration is ignored and the section stays open.
+    await page.evaluate(() => {
+      window.slowHass = {...cycleHass,callWS:request => request.period === "hour" ? Promise.resolve({}) :
+        new Promise(resolve => { window.finishCycles = () => resolve(cycleStats(request)); })};
+      probe.hass = slowHass;
+      probe.setConfig(cycleConfig);
+    });
+    assert.match(await cycleText(),/Loading 24 hours/);
+    await page.evaluate(() => {
+      probe.hass = failingHass;
+      probe.setConfig(cycleConfig);
+      finishCycles();
+    });
+    await page.getByText("Cycle history unavailable").waitFor();
+    assert.deepEqual(await cycles(),{});
+    // Duplicate records count as missing. The section can start open.
+    await page.evaluate(() => {
+      const plugs = cycleConfig.plugs.slice(0,6).map(p => ({...p}));
+      window.docsConfig = {...cycleConfig,cycles_open:true,plugs};
+      window.duplicateHass = {...cycleHass,callWS:async request => {
+        const stats = cycleStats(request);
+        if (request.period !== "hour") stats["sensor.p2"].push({...stats["sensor.p2"][185]});
+        return stats;
+      }};
+      const next = document.createElement(probe.localName);
+      next.setConfig(docsConfig);
+      Date.now = () => Date.parse("2026-12-02T18:30:00Z");
+      next.hass = duplicateHass;
+      probe.replaceWith(next);
+      window.probe = next;
+    });
+    await page.getByText("1 running").waitFor();
+    assert.deepEqual((await cycles()).Dishwasher,["Off","2 partial"]);
+    if (process.env.CARD_PNG) {
+      await page.evaluate(() => { probe.hass = cycleHass; probe.setConfig(docsConfig); });
+      await page.getByText("1 running").waitFor();
+      await page.setViewportSize({width:440,height:900});
+      await page.locator(".cycles").screenshot({path:path.join(path.dirname(process.env.CARD_PNG),"cycles.png")});
+    }
+    // Reload with other loads. Appliances can rest at more than one level.
+    const detect = (loads, limits = {}) => page.evaluate(async ([loads,limits]) => {
+      const zero = Date.parse("2026-12-01T18:25:00Z"), slot = 300000, states = {...cycleHass.states};
+      const plugs = Object.keys(loads).map((name,i) => ({name,power:"sensor.p" + i,energy:"sensor.e" + i,cycle_watts:limits[name]}));
+      const next = document.createElement(probe.localName);
+      next.setConfig({total:"sensor.home",cycles_open:true,plugs});
+      next.hass = {states,callWS:async request => request.period === "hour" ? {} :
+        Object.fromEntries(plugs.map(({name,power}) => [power,loads[name].flatMap(([mean,count]) => Array(count).fill(mean))
+          .map((mean,i) => ({start:zero+i*slot,end:zero+(i+1)*slot,mean}))
+          .filter(row => row.mean !== null && row.start >= Date.parse(request.start_time) && row.end <= Date.parse(request.end_time))]))};
+      Date.now = () => Date.parse("2026-12-02T18:30:00Z");
+      probe.replaceWith(next);
+      window.probe = next;
+      await new Promise(resolve => setTimeout(resolve,100));
+    },[loads,limits]).then(cycles);
+    const levels = {
+      "Washer left on":[[0.5,204],[300,24],[6,60]],
+      "Washer switched off later":[[0.5,204],[300,24],[6,24],[0.5,36]],
+      "TV with network standby":[[0.5,150],[100,24],[11,36],[0.5,78]],
+      Printer:[[1,60],[400,2],[8,12],[1,60],[400,2],[8,12],[1,60],[400,2],[8,12],[1,66]],
+      "TV unplugged overnight":[[0,96],[12,104],[150,24],[12,64]],
+      "Washer soaking":[[0.5,200],[300,6],[6,4],[300,6],[0.5,72]],
+      "Dim lamp":[[0,200],[12,30],[0,58]]
+    };
+    assert.deepEqual(await detect(levels),{
+      "Washer left on":["Standby 6.0 W","1 cycle, 11:25–13:25, 2 h, 0.60 kWh"],
+      "Washer switched off later":["Standby 0.5 W","1 cycle, 11:25–13:25, 2 h, 0.60 kWh"],
+      "TV with network standby":["Standby 0.5 W","1 cycle, 06:55–08:55, 2 h, 0.20 kWh"],
+      Printer:["Standby 1.0 W","3 cycles, typically 10 min and 67 Wh"],
+      "TV unplugged overnight":["Standby 12.0 W","1 cycle, 11:05–13:05, 2 h, 0.30 kWh"],
+      "Washer soaking":["Standby 0.5 W","1 cycle, 11:05–12:25, 1 h 20 min, 0.30 kWh"],
+      "Dim lamp":["Off","1 cycle, 11:05–13:35, 2 h 30 min, 30 Wh"]
+    });
+    // Small loads show what they draw now, and a finished appliance is not running.
+    assert.deepEqual(await detect({
+      "Late lamp":[[0,240],[7,48]],"Steady load":[[3,100],[1,3],[3,185]],
+      "Finished kettle":[[0,286],[1200,1],[0,1]],"Running dryer":[[0,280],[900,8]]
+    }),{
+      "Late lamp":["Standby 7.0 W"],"Steady load":["Always on 3.0 W"],
+      "Finished kettle":["Off","1 cycle, 18:15–18:20, 5 min, 0.10 kWh"],"Running dryer":["Running 40 min","Since 17:45, 0.60 kWh so far"]
+    });
+    // A closed section never shows an old running count.
+    await toggle.click();
+    await page.getByText("Open to check").waitFor();
+    await toggle.click();
+    await page.getByText("1 running · 24 hours through 18:25").waitFor();
+    // While Recorder lags, show the previous period and read once more after 30 seconds.
+    await page.evaluate(() => {
+      window.lagRequests = [];
+      window.lagging = true;
+      const plugs = [cycleConfig.plugs[1]], next = document.createElement(probe.localName);
+      next.setConfig({total:"sensor.home",cycles_open:true,plugs});
+      next.hass = window.lagHass = {...cycleHass,callWS:async request => {
+        if (request.period === "hour") return {};
+        lagRequests.push(request.start_time);
+        const stats = cycleStats(request), rows = stats[plugs[0].power];
+        return {[plugs[0].power]:lagging ? rows.slice(0,-1) : rows};
+      }};
+      probe.replaceWith(next);
+      window.probe = next;
+    });
+    await page.getByText("1 running · 24 hours through 18:20").waitFor();
+    assert.deepEqual((await cycles()).Washer,["Running 55 min","Since 17:25, 0.77 kWh so far"]);
+    // Live updates before the retry neither trigger nor cancel it.
+    await at("2026-12-02T18:30:10Z","lagHass");
+    await at("2026-12-02T18:30:29Z","lagHass");
+    assert.equal(await page.evaluate(() => lagRequests.length),1);
+    await page.evaluate(() => { lagging = false; });
+    // No update arrives now. The timer set at 18:30:29 fires one second later.
+    await page.evaluate(() => { Date.now = () => Date.parse("2026-12-02T18:30:30Z"); });
+    await page.getByText("1 running · 24 hours through 18:25").waitFor();
+    await at("2026-12-02T18:30:50Z","lagHass");
+    assert.deepEqual(await page.evaluate(() => lagRequests),["2026-12-01T18:25:00.000Z","2026-12-02T17:20:00.000Z"]);
+    await page.evaluate(() => {
+      const invalid = structuredClone(docsConfig);
+      invalid.plugs[0].cycle_watts = 0;
+      probe.setConfig(invalid);
+    });
+    assert.match(await page.evaluate(() => probe.shadowRoot.textContent),/Cycle start must be a positive number/);
+    assert.equal(await page.locator(".cycles").count(),0);
+    console.log("PASS appliance cycles, constant loads, gaps, thresholds, caching and 18 plugs");
     const scripts = await page.coverage.stopJSCoverage();
     const source = require("node:fs").readFileSync(path.resolve(__dirname, "..", manifest.filename), "utf8");
     const entry = scripts.find(s => s.source?.startsWith(source));

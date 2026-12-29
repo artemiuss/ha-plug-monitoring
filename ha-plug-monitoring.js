@@ -35,6 +35,11 @@
     .ranking small,.insights small{margin-top:3px}
     .insights h4~h4,.note{margin-top:14px}
     .insights{margin-bottom:0}
+    .cycles{margin:12px 0;padding:14px 20px}
+    .cycles details,.cycles details:not([open]) summary{margin:0}
+    .cycles h3{display:inline}
+    .cycles .line{margin-top:8px;font-size:14px}
+    .strip{height:8px;border-radius:3px;margin:4px 0}
     @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
   `;
   function node(tag, text, cls) {
@@ -150,13 +155,17 @@
 
     disconnectedCallback() {
       clearTimeout(this.refresh);
+      clearTimeout(this.cycles?.timer);
       this.insights = null;
     }
     setConfig(config) {
       clearTimeout(this.refresh);
+      clearTimeout(this.cycles?.timer);
       this.insights = null;
       this.graph?.remove?.();
       this.graph = null;
+      this.cycles?.el?.remove();
+      this.cycles = {open:this.cycles?.open ?? config.cycles_open === true};
       this.config = config;
       this.render();
     }
@@ -173,8 +182,11 @@
       } catch (err) {
         body.append(node("div", err.message, "warn"));
       }
-      if (body.querySelector(".warn") && !body.querySelector(".track")) this.graph?.remove?.();
-      const previous = this.shadowRoot.querySelector("ha-card");
+      if (body.querySelector(".warn") && !body.querySelector(".track")) {
+        this.graph?.remove?.();
+        this.cycles.el?.remove();
+      }
+      const previous = this.shadowRoot.querySelector("ha-card:not(.cycles)");
       if (previous) previous.replaceWith(body);
       else this.shadowRoot.prepend(style.cloneNode(true), body);
     }
@@ -238,6 +250,8 @@
       check(!source || !target || source === target, "Choose power and energy meters from the same device.");
       const stateClass = hass.states[plug.energy].attributes.state_class;
       check(!stateClass || ["total","total_increasing"].includes(stateClass), "Choose cumulative kWh sensors.");
+      check(plug.cycle_watts == null || (Number.isFinite(plug.cycle_watts) && plug.cycle_watts > 0),
+        "Cycle start must be a positive number of watts or empty.");
     }
   }
   function buildEditor(editor, root, bind) {
@@ -249,7 +263,8 @@
     c.plugs.forEach((plug,i) => {
       const remove = button("Remove", () => { c.plugs.splice(i,1); editor.render(); });
       root.append(group("panel",group("line",node("b","Plug " + (i+1)), remove),
-        bind(plug,"name","Display name"),bind(plug,"power","Power (W)",watts),bind(plug,"energy","Energy (kWh)",meters)));
+        bind(plug,"name","Display name"),bind(plug,"power","Power (W)",watts),bind(plug,"energy","Energy (kWh)",meters),
+        bind(plug,"cycle_watts","Cycle start (W), empty for automatic",null,true)));
     });
     root.append(button("Add plug", () => {
       c.plugs.push({name:"",power:"",energy:""});
@@ -263,13 +278,13 @@
     return sorted.length % 2 ? sorted[mid] : (sorted[mid-1] + sorted[mid]) / 2;
   }
 
-  // Index by elapsed hour so missing, duplicate or partial buckets never shift a window.
-  function hourly(rows, end, count) {
+  // Index by elapsed time so missing, duplicate or partial buckets never shift a window.
+  function hourly(rows, end, count, step = hour) {
     const slots = Array(count).fill(null);
     if (!Array.isArray(rows)) return slots;
     for (const row of rows) {
-      if (!Number.isFinite(row?.start) || row.end !== row.start + hour) continue;
-      const index = count + (row.start - end) / hour;
+      if (!Number.isFinite(row?.start) || row.end !== row.start + step) continue;
+      const index = count + (row.start - end) / step;
       if (Number.isInteger(index) && index >= 0 && index < count)
         slots[index] = slots[index] === null ? row : undefined;
     }
@@ -421,6 +436,235 @@
     body.append(panel);
   }
 
+  const slot = 5 * 60000, daySlots = 288;
+
+  // An appliance can rest at a second, slightly higher level after working. Within
+  // a run, treat 30 flat minutes near the start threshold as rest if the run peaks
+  // at four times that level or more. Returns the active parts of the run.
+  function splitRun(run, watts, cap) {
+    const load = watts.slice(run.from,run.to+1), peak = Math.max(...load), span = 6;
+    const rest = Array(load.length).fill(false);
+    for (let i = span; i <= load.length; i++) {
+      const part = load.slice(i-span,i), high = Math.max(...part);
+      if (high <= cap && high * 4 <= peak && high - Math.min(...part) <= Math.max(1,high * 0.2))
+        rest.fill(true,i-span,i);
+    }
+    const parts = [];
+    rest.forEach((quiet,i) => {
+      if (quiet) return;
+      if (i && !rest[i-1]) { parts.at(-1).to = run.from + i; return; }
+      parts.push({from:run.from+i,to:run.from+i,late:run.late && !i});
+    });
+    // Only a part that reaches the end of the run shares its open or cut end.
+    const last = parts.at(-1);
+    if (last?.to === run.to) Object.assign(last,{cut:run.cut,ongoing:run.ongoing});
+    return parts;
+  }
+
+  // Split 24 hours of five-minute mean power into runs separated by a resting level.
+  function detectCycles(rows, end, limit) {
+    const watts = hourly(rows,end,daySlots,slot).map(row =>
+      // Tolerate meter noise around zero. A real negative reading is not consumption.
+      Number.isFinite(row?.mean) && row.mean > -0.5 ? Math.max(0,row.mean) : null);
+    const valid = watts.filter(n => n !== null), latest = watts[daySlots-1];
+    const result = {watts, latest, runs:[]};
+    // The resting level is the lowest load sustained for 15 minutes.
+    let idle = Infinity;
+    for (let i = 2; i < daySlots; i++) {
+      const trio = watts.slice(i-2,i+1);
+      if (!trio.includes(null)) idle = Math.min(idle,Math.max(...trio));
+    }
+    if (valid.length < 36 || idle === Infinity) return {...result,state:valid.length ? "short" : "none"};
+    const start = limit ?? Math.max(idle + 10,idle * 2), stop = (idle + start) / 2;
+    const runs = [];
+    let run = null, quiet = 0, rested = false;
+    const finish = extra => {
+      const done = {...run,...extra};
+      runs.push(...(limit == null ? splitRun(done,watts,start * 1.5) : [done]));
+      run = null;
+    };
+    watts.forEach((w,i) => {
+      if (w === null) {
+        if (run) finish({cut:true});
+        rested = false;
+        return;
+      }
+      if (run) {
+        if (w >= stop) { run.to = i; quiet = 0; }
+        else if (++quiet === 2) finish();
+      } else if (w >= start) {
+        // Without a preceding resting reading the real start is unknown.
+        run = {from:i,to:i,late:!rested};
+        quiet = 0;
+      }
+      if (w < stop) rested = true;
+    });
+    // A quiet newest reading means the appliance has probably just stopped.
+    if (run) finish(quiet ? {} : {ongoing:true});
+    let busy = 0;
+    for (const r of runs) {
+      const load = watts.slice(r.from,r.to+1);
+      busy += load.length;
+      r.minutes = load.length * 5;
+      r.wh = load.reduce((sum,n) => sum+n,0) / 12;
+      r.useful = r.wh - idle * load.length / 12 >= 5;
+    }
+    // Brief outages must not turn a constant load into a cycle.
+    const constant = limit == null ? idle > 15 : idle >= limit;
+    const on = valid.filter(n => n >= 0.3);
+    result.level = on.reduce((sum,n) => sum+n,0) / on.length;
+    if (constant || busy > valid.length * 0.9) {
+      return {...result,state:latest === null ? "missing" : latest < 0.3 ? "off" : "constant"};
+    }
+    const kept = runs.filter(r => r.useful || r.ongoing);
+    const current = kept.find(r => r.ongoing);
+    return {...result,runs:kept,current,state:latest === null ? "missing" : current ? "running" :
+      latest < 0.3 ? "off" : runs.length || on.length < valid.length ? "standby" : "constant"};
+  }
+
+  function duration(minutes) {
+    const h = Math.floor(minutes / 60), m = Math.round(minutes % 60);
+    return [h && h + " h",(m || !h) && m + " min"].filter(Boolean).join(" ");
+  }
+
+  function wattHours(wh) { return wh < 100 ? Math.round(wh) + " Wh" : kwh(wh / 1000); }
+
+  function cycleStatus({state,current,latest,level}) {
+    if (state === "running") return "Running " + (current.late ? "over " : "") + duration(current.minutes);
+    if (state === "standby") return "Standby " + latest.toFixed(1) + " W";
+    if (state === "constant") return "Always on " + level.toFixed(level < 15 ? 1 : 0) + " W";
+    return {off:"Off",missing:"No recent data",short:"Not enough history",none:"No data"}[state];
+  }
+
+  function cycleDetail({runs,current}, end) {
+    const clock = index => new Date(end + (index - daySlots) * slot)
+      .toLocaleTimeString("en",{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+    const complete = runs.filter(r => !r.late && !r.cut && !r.ongoing), parts = [];
+    if (current) parts.push(current.late ? wattHours(current.wh) + " observed" :
+      "Since " + clock(current.from) + ", " + wattHours(current.wh) + " so far");
+    if (complete.length > 2) {
+      parts.push(complete.length + " cycles, typically " + duration(median(complete.map(r => r.minutes))) +
+        " and " + wattHours(median(complete.map(r => r.wh))));
+      const every = complete.slice(1).map((r,i) => (r.from - complete[i].from) * 5);
+      const usual = median(every);
+      if (every.length > 2 && median(every.map(n => Math.abs(n - usual))) <= usual * 0.25)
+        parts.push("about every " + duration(usual));
+    } else if (complete.length) {
+      const last = complete.at(-1);
+      parts.push((complete.length > 1 ? "2 cycles, last " : "1 cycle, ") + clock(last.from) + "–" + clock(last.to + 1) +
+        ", " + duration(last.minutes) + ", " + wattHours(last.wh));
+    }
+    const partial = runs.filter(r => (r.late || r.cut) && !r.ongoing).length;
+    if (partial) parts.push(partial + " partial");
+    return parts.join(" · ");
+  }
+
+  function cycleStrip({watts,runs,name,color}) {
+    const colors = watts.map(w => w === null ? "transparent" : "var(--divider-color,#d5e1e7)");
+    for (const r of runs) colors.fill(color,r.from,r.to+1);
+    const stops = [];
+    for (let i = 0, from = 0; i < daySlots; i++) {
+      if (colors[i] === colors[i+1]) continue;
+      stops.push(`${colors[i]} ${100 * from / daySlots}% ${100 * (i+1) / daySlots}%`);
+      from = i + 1;
+    }
+    const el = node("div",null,"strip");
+    el.style.background = "linear-gradient(90deg," + stops.join() + ")";
+    el.setAttribute("role","img");
+    el.setAttribute("aria-label",name + " activity over 24 hours");
+    return el;
+  }
+
+  function drawCycles(card, state) {
+    if (!state.rows) {
+      state.status.textContent = "Cycle history unavailable. Check Recorder access.";
+      return;
+    }
+    const found = card.config.plugs.map((plug,i) => ({name:plug.name, color:palette[i % palette.length],
+      ...detectCycles(state.rows[i],state.end,plug.cycle_watts ?? undefined)}));
+    const rank = row => row.current ? 0 : row.runs.length ? 1 : 2;
+    const running = found.filter(row => row.state === "running").length;
+    const through = new Date(state.end).toLocaleTimeString("en",{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+    state.status.textContent = (state.failed ? "Update failed" : running + " running") + " · 24 hours through " + through;
+    state.list.replaceChildren();
+    // Plugs without activity take one line each to keep long lists short.
+    for (const row of found.sort((a,b) => rank(a) - rank(b))) {
+      state.list.append(group("line",node("span",row.name),node("b",cycleStatus(row))));
+      if (row.runs.length) state.list.append(cycleStrip(row),node("small",cycleDetail(row,state.end)));
+    }
+    state.list.append(node("small","Estimated from 5-minute averages. Color: active, gray: resting, blank: no data.","note"));
+  }
+
+  async function refreshCycles(card, state) {
+    clearTimeout(state.timer);
+    if (card.cycles !== state || !state.open || !state.el.isConnected) return;
+    // Recorder writes each five-minute period shortly after it ends.
+    const now = Date.now(), grace = 60000;
+    const end = Math.floor((now - grace) / slot) * slot;
+    // Live updates also call this function, so keep the time of a pending retry.
+    const next = end + slot + grace, retry = state.retryAt ?? Infinity;
+    state.timer = setTimeout(() => refreshCycles(card,state),Math.max(0,Math.min(next,retry) - now));
+    if (state.loading || (state.tried === end && now < retry)) return;
+    state.retryAt = null;
+    state.loading = true;
+    state.tried = end;
+    if (!state.rows) state.status.textContent = "Loading 24 hours…";
+    const first = end - daySlots * slot;
+    // Later requests extend the cache and re-read one hour for late records.
+    const from = state.rows ? Math.max(first,Math.min(state.end,end) - hour) : first;
+    try {
+      const {plugs} = card.config;
+      const stats = await card.ha.callWS({
+        type:"recorder/statistics_during_period", period:"5minute", statistic_ids:plugs.map(p => p.power),
+        start_time:new Date(from).toISOString(), end_time:new Date(end).toISOString(),
+        types:["mean"], units:{power:"W"}
+      });
+      state.rows = plugs.map((plug,i) => [
+        ...(state.rows?.[i] ?? []).filter(row => row.start >= first && row.start < from),
+        ...(stats[plug.power] ?? [])
+      ]);
+      state.end = end;
+      state.failed = false;
+      // Recorder can lag behind. Show the previous period and read once more.
+      if (state.retried !== end && !state.rows.some(rows => rows.some(row => row.start === end - slot))) {
+        state.retried = end;
+        state.end = end - slot;
+        state.retryAt = now + 30000;
+      }
+    } catch {
+      state.failed = true;
+    }
+    state.loading = false;
+    if (card.cycles !== state) return;
+    drawCycles(card,state);
+    void refreshCycles(card,state);
+  }
+
+  // Stays connected between renders, so live updates cannot close it or steal focus.
+  function showCycles(card) {
+    const state = card.cycles;
+    if (!state.el) {
+      const details = node("details"), summary = node("summary");
+      const closed = "Open to check the last 24 hours";
+      state.status = node("small",closed);
+      state.list = node("div");
+      summary.append(node("h3","Appliance cycles"),state.status);
+      details.append(summary,state.list);
+      details.open = state.open;
+      details.ontoggle = () => {
+        state.open = details.open;
+        // A collapsed section does not update, so do not leave old results in its title.
+        if (!state.open) state.status.textContent = closed;
+        else if (state.rows) drawCycles(card,state);
+        void refreshCycles(card,state);
+      };
+      state.el = node("ha-card",null,"cycles");
+      state.el.append(details);
+    }
+    if (state.el.parentNode !== card.shadowRoot) card.shadowRoot.append(state.el);
+    void refreshCycles(card,state);
+  }
+
   async function createGraph(card) {
     const config = card.config;
     card.graph = "loading";
@@ -461,6 +705,7 @@
     if (hasTotal && (missing || sum > total)) body.append(node("p",missing ? "Remainder hidden until all plugs report." :
       "Plug readings exceed the total. Check meter assignments and sampling times.","warn"));
     showInsights(card,body);
+    showCycles(card);
     if (!card.graph) void createGraph(card);
     if (typeof card.graph === "string") {
       body.append(node("p",card.graph === "loading" ? "Loading history…" : "History unavailable."));
@@ -475,7 +720,7 @@
     customElements.define(type + "-editor", Editor);
     customElements.define(type, Card);
     window.customCards = window.customCards || [];
-    window.customCards.push({type, name:title, description:"Rank plug energy use, spot unusual increases and estimate standby power.", preview:true,
+    window.customCards.push({type, name:title, description:"Rank plug energy use, detect appliance cycles, spot unusual increases and estimate standby power.", preview:true,
       documentationURL:"https://github.com/artemiuss/" + type});
   }
 })();

@@ -2,7 +2,7 @@
 
 [Project catalog](https://artemiuss.github.io/ha-power-suite/) · [Installation diagnostics](https://github.com/artemiuss/ha-power-suite/blob/main/docs/diagnostics.md)
 
-See which plugs used the most energy in the last 24 hours and seven days. Compare live power with the whole-home load, spot unusually high daily use and estimate standby consumption.
+See which plugs used the most energy in the last 24 hours and seven days. Compare live power with the whole-home load, detect appliance cycles, spot unusually high daily use and estimate standby consumption.
 
 [![CI](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/ci.yml)
 [![HACS validation](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/artemiuss/ha-plug-monitoring/actions/workflows/hacs.yml)
@@ -47,13 +47,42 @@ The example shows Office using 3.60 kWh over 24 hours against a usual 0.90 kWh. 
 
 Standby candidates stay between 0.3 and 15 W. The hourly range must fit within 0.5 W or 20% of the mean, whichever is larger. Each hourly mean must be within 0.3 W or 20% of the median candidate, whichever is larger. A small continuous load without a distinct active state does not qualify. Some appliances use low power while working, so treat standby as an estimate. Only observed low-load hours contribute to the displayed kWh.
 
+### Appliance cycles
+
+![Appliance cycles over 24 hours with sample data](docs/cycles.png)
+
+Open **Appliance cycles** below the main card to see what ran in the last 24 hours. It shows running appliances first, then plugs with recent activity. Every other plug takes one line. Detection uses 5-minute average power:
+
+- **Resting level** is the lowest load sustained for 15 minutes. Detection needs at least three hours of readings.
+- **Start and end.** A run starts at 10 W above the resting level or twice that level, whichever is higher. It continues while power stays above the midpoint between the resting level and the start threshold. Two consecutive readings below the midpoint end it, so a single 5-minute pause does not split a cycle.
+- **Second resting level.** Some appliances stay at a slightly higher level after working, such as a washer with its panel lit. At least 30 steady minutes at up to 1.5 times the start threshold count as rest if the same run peaks at four times that level or more.
+- **Cycles** have an observed start and end and use at least 5 Wh above the resting level. With three or more, the card shows the median duration and energy. With four or more at regular intervals, it also shows how often they repeat.
+- **Partial** runs touch missing data or were already active when the window began. They are not counted as cycles. A running appliance with an unknown start shows "over" before its duration.
+- **Always on** covers loads that never rest at 15 W or less, or are active for more than 90% of the readings. They show average power while on and no cycles. A small steady load with no active period also appears here. If it was off for part of the day, the card shows it as standby.
+- **Off** means the latest reading is below 0.3 W. **No recent data** means the latest reading is missing. Missing readings never count as zero.
+
+Times are accurate to about five minutes and energy is an estimate from average power. A long low-power phase, such as dishwasher drying, can end a cycle early or split it. A resting level that varies or is too high for the rule above can extend a run. If automatic detection does not suit an appliance, set **Cycle start (W)** for that plug in the editor. **Detect sensors** clears these values along with the other plug selections. Cycle times use the browser's time zone. Both settings are optional in YAML:
+
+```yaml
+type: custom:ha-plug-monitoring
+cycles_open: true        # start with the section open, default false
+total: sensor.home_load_power
+plugs:
+  - name: Desk fan
+    power: sensor.fan_plug_power
+    energy: sensor.fan_plug_energy
+    cycle_watts: 6       # start threshold in watts, default automatic
+```
+
 ### History requirements
 
-The card reads hourly statistics from Home Assistant Recorder for the configured meters in one request on load and refreshes five minutes after each hour. It retries failed requests after five minutes. The displayed end time uses the browser's time zone. The rolling windows cover 24 and 168 elapsed hours, so they can differ from calendar days on the daily graph.
+Appliance cycles read 5-minute statistics from the power sensors, which need the measurement state class. Home Assistant keeps these for the Recorder retention period, 10 days by default. Nothing is requested until the section opens. The first request covers 24 hours. While the section stays open, the card requests just the last hour every five minutes and reuses the rest. If the newest period is missing for every plug, the card reads the last hour once more after 30 seconds. A failed update keeps the previous results and is retried in the next 5-minute period.
+
+For the other analysis, the card reads hourly statistics from Home Assistant Recorder for the configured meters in one request on load and refreshes five minutes after each hour. It retries failed requests after five minutes. The displayed end time uses the browser's time zone. The rolling windows cover 24 and 168 elapsed hours, so they can differ from calendar days on the daily graph.
 
 For rankings and daily comparisons, enable long-term statistics on cumulative energy meters. The card subtracts the Recorder sum at the start from the sum at the end, allowing for meter resets handled by Home Assistant. Each window needs an initial sum plus one for every hour. Standby uses hourly minimum, mean and maximum statistics from power sensors with the measurement state class. If a result is missing, check the sensors in **Developer Tools → Statistics** and confirm that Recorder includes them. The card reads data only. It does not control plugs or send notifications.
 
-To restore the previous card, reinstall v0.7.1 and reload the browser. The YAML examples are independent.
+To restore the previous card, reinstall v0.8.0 and reload the browser. It ignores the optional cycle settings. The YAML examples are independent.
 
 ### Mobile previews
 
@@ -90,7 +119,7 @@ Export the current cards from the dashboard editor. Compare the new YAML with yo
 
 ## Verification
 
-CI tests offline downloads, invalid inputs and mobile layout in Chromium. Simulated hourly statistics cover gaps, delayed responses, counter resets, spikes and insufficient history. It also checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+CI tests offline downloads, invalid inputs and mobile layout in Chromium. Simulated hourly statistics cover gaps, delayed responses, counter resets, spikes and insufficient history. Simulated 5-minute statistics cover complete, repeated, running and partial cycles, constant loads, caching and an 18-plug mobile layout. It also checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
 
 ## Home Assistant Power
 

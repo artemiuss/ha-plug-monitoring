@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.0
+
+- Detect appliance cycles over the last 24 hours, with running time, duration, estimated energy and repeat interval.
+- Separate active runs from standby, constant loads, switched-off plugs and missing data. Runs with an unknown start or end are marked partial.
+- Recognize a second resting level, such as a washer panel that stays lit, so it does not extend a cycle.
+- Load 5-minute statistics only when the section opens, then request just the last hour for updates.
+- Add an optional start threshold for each plug and an option to start with the section open. Existing card settings still work.
+- Add browser tests for cycle detection, caching and 18 plugs. Refresh the mobile previews.
+
+[Compare with v0.8.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.8.0...v0.9.0)
+
 ## v0.8.0
 
 - Rank the three highest energy users over the last 24 hours and seven days.
