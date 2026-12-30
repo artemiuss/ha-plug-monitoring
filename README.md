@@ -29,7 +29,7 @@ The browser tests use synthetic sensors modeled on [Home Assistant's TP-Link fix
 
 ![Live plug readings, energy rankings, a daily increase and estimated standby use with sample data](docs/card.png)
 
-1. In Home Assistant Marketplace or HACS, add the custom repository **https://github.com/artemiuss/ha-plug-monitoring** under dashboard resources (Dashboard in HACS). Install the latest release and reload the browser. For a manual install, download [ha-plug-monitoring.js](https://github.com/artemiuss/ha-plug-monitoring/releases/latest/download/ha-plug-monitoring.js) into config/www and register **/local/ha-plug-monitoring.js** as a JavaScript module. Use just one installation method.
+1. In HACS or the Home Assistant Marketplace, search for **Plug Monitoring**, download it and reload the browser. If the search finds nothing, add **https://github.com/artemiuss/ha-plug-monitoring** as a custom repository of type Dashboard instead. For a manual install, download [ha-plug-monitoring.js](https://github.com/artemiuss/ha-plug-monitoring/releases/latest/download/ha-plug-monitoring.js) into config/www and register **/local/ha-plug-monitoring.js** as a JavaScript module. Use just one installation method.
 2. Edit the dashboard, choose **Add card** and find **Plug Monitoring**. The card type is **custom:ha-plug-monitoring**.
 3. Review the suggested entities. **Detect sensors** replaces the draft selections. Adjust the fields, click **Apply settings**, inspect the preview and save. An invalid draft cannot replace a working configuration through Apply.
 
