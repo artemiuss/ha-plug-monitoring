@@ -48,7 +48,7 @@
     .table .track{margin:0}
     .table b{grid-column:3;text-align:right}
     .table .wide{grid-column:2/-1}
-    .intervals{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:12px}
+    .intervals{display:flex;flex-wrap:wrap;align-items:center;gap:6px 4px;margin-bottom:12px}
     .intervals>div{white-space:nowrap}
     .intervals button,.intervals input{padding:5px 6px;font-size:13px;line-height:20px}
     .intervals button{font-weight:400;color:var(--secondary-text-color,#536e80);border-color:transparent}

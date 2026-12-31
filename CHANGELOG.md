@@ -3,6 +3,7 @@
 ## v0.10.2
 
 - Use the Home Assistant font. On Windows the card used the system font next to cards in Roboto.
+- Stop the interval buttons from taking taps meant for the hours field when the row wraps on a narrow card.
 
 [Compare with v0.10.1](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.10.1...v0.10.2)
 

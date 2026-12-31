@@ -899,6 +899,13 @@ assert.equal(manifest.content_in_root,true);
     const small = await page.evaluate(() => [...probe.shadowRoot.querySelectorAll("button,summary")].filter(item => item.checkVisibility() && !item.closest(".day"))
       .map(item => [item.textContent,item.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(item,"::after").top)]).filter(([,height]) => height < 40));
     assert.deepEqual(small,[]);
+    // On a narrow card the field sits under the buttons and still gets its own taps.
+    await page.setViewportSize({width:320,height:800});
+    assert(await hours.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return [1,box.height / 2,box.height - 1].every(y => el.getRootNode().elementFromPoint(box.left + box.width / 2,box.top + y) === el);
+    }));
+    await page.setViewportSize({width:420,height:900});
     // 18 plugs on one line each, without overflow, in readable colors.
     await page.evaluate(() => {
       window.manyConfig = {...cycleConfig,show_insights:false,hours:0};
