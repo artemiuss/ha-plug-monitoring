@@ -96,7 +96,7 @@ function targets(configs) {
   if (configs.length === 1) {
     const card = one(live.filter(c => c.type === 'custom:ha-plug-monitoring'), 'Plug Monitoring card');
     const power = unique([card.total, ...card.plugs.map(p => p.power)]);
-    const energy = unique(card.plugs.map(p => p.energy));
+    const energy = unique([card.total_energy, ...card.plugs.map(p => p.energy)].filter(Boolean));
     return {power, energy, pairs:card.plugs, add(p) {card.plugs.push(p);}};
   }
   const chartType = 'custom:sankey-chart';

@@ -63,6 +63,8 @@ assert.equal(template.entities.at(-1),power);
 const custom = [dashboard({type:'custom:ha-plug-monitoring',total:'sensor.total',plugs:[]})];
 assert.deepEqual(plan(custom,rows,opts).configs[0].views[0].sections[0].cards[0].plugs,
   [{power,energy,name:'Garage'}]);
+custom[0].views[0].sections[0].cards[0].total_energy = energy;
+assert.throws(()=>plan(custom,rows,opts));
 const paths = [opts.live,opts.history];
 const origin = 'https://ha.example';
 const change = {paths,before:original,after:configs,origin};
