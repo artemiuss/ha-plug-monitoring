@@ -37,6 +37,36 @@ Choose the whole-home load in watts. The editor suggests plug, socket and outlet
 
 The dashboard card includes the analysis below. It needs no third-party chart dependencies or extra configuration. The separate Sankey examples support custom flows and date selection.
 
+### Sorting and intervals
+
+![Average watts and energy over seven days with sample data](docs/interval.png)
+
+- **Sort.** Plugs are listed by power, highest first. Select **Name** or **Power** above the list to change the order. **Other loads** comes last, and plugs without a reading follow the others when sorting by power. Each plug keeps its color in every order.
+- **Interval.** **Now** shows live watts. Select 1 h, 24 h, 7 d or 30 d, or type 1 to 720 hours, to see each plug's average watts and kWh. The list is then sorted by the average.
+- **Long lists.** The first six plugs are shown. **Show all** lists the rest, including Other loads. Set `max_plugs: 0` to always show every plug.
+
+The kWh value is the difference between two Recorder sums of the energy meter, so it matches a Home Assistant statistics graph for the same period and allows for meter resets. Average watts are that energy divided by the hours. Up to 24 hours the card reads 5-minute statistics, above that hourly ones. The time below the list is the end of the last finished period.
+
+A plug marked **\*** has no reading at the start or end of the interval, for example because it was added three days ago. Its kWh and average cover only the measured time, which is listed below. The card also restarts from a point where the sum decreases. A gap between two readings needs no mark because the meter keeps counting. **No history** means that there is nothing to compare. Missing readings never count as zero.
+
+Intervals leave out **Other loads**. The whole-home sensor measures watts, and subtracting metered energy from averaged power would mix two sources.
+
+The browser tab remembers the selected order and interval when you switch dashboards or reload. A new tab, or a change to the card settings, starts from the configured defaults. All of these settings are optional and are also in the editor:
+
+```yaml
+type: custom:ha-plug-monitoring
+sort: power              # power or name, default power
+hours: 0                 # 1 to 720, default 0 for live watts
+max_plugs: 6             # plugs before Show all, 0 for every plug, default 6
+show_insights: true      # rankings, unusual use and standby, default true
+show_graph: true         # daily energy graph, default true
+total: sensor.home_load_power
+plugs:
+  - name: Desk fan
+    power: sensor.fan_plug_power
+    energy: sensor.fan_plug_energy
+```
+
 ### Reading the results
 
 The example shows Office using 3.60 kWh over 24 hours against a usual 0.90 kWh. Kitchen leads the week at 16.80 kWh. Studio appears to draw 3.5 W in standby, adding up to 0.39 kWh over 112 observed hours.
@@ -78,11 +108,13 @@ plugs:
 
 Appliance cycles read 5-minute statistics from the power sensors, which need the measurement state class. Home Assistant keeps these for the Recorder retention period, 10 days by default. Nothing is requested until the section opens. The first request covers 24 hours. While the section stays open, the card requests just the last hour every five minutes and reuses the rest. If the newest period is missing for every plug, the card reads the last hour once more after 30 seconds. A failed update keeps the previous results and is retried in the next 5-minute period.
 
+An interval is requested when you select it and kept while the card is open. It is refreshed every five minutes, or every hour above 24 hours, by reading just the end of the interval. A failed update keeps the previous results and is retried after five minutes. 5-minute statistics are only available for the Recorder retention period.
+
 For the other analysis, the card reads hourly statistics from Home Assistant Recorder for the configured meters in one request on load and refreshes five minutes after each hour. It retries failed requests after five minutes. The displayed end time uses the browser's time zone. The rolling windows cover 24 and 168 elapsed hours, so they can differ from calendar days on the daily graph.
 
 For rankings and daily comparisons, enable long-term statistics on cumulative energy meters. The card subtracts the Recorder sum at the start from the sum at the end, allowing for meter resets handled by Home Assistant. Each window needs an initial sum plus one for every hour. Standby uses hourly minimum, mean and maximum statistics from power sensors with the measurement state class. If a result is missing, check the sensors in **Developer Tools → Statistics** and confirm that Recorder includes them. The card reads data only. It does not control plugs or send notifications.
 
-To restore the previous card, reinstall v0.8.0 and reload the browser. It ignores the optional cycle settings. The YAML examples are independent.
+To restore the previous card, reinstall v0.9.0 and reload the browser. It ignores the settings added in v0.10.0. The YAML examples are independent.
 
 ### Mobile previews
 
@@ -119,7 +151,7 @@ Export the current cards from the dashboard editor. Compare the new YAML with yo
 
 ## Verification
 
-CI tests offline downloads, invalid inputs and mobile layout in Chromium. Simulated hourly statistics cover gaps, delayed responses, counter resets, spikes and insufficient history. Simulated 5-minute statistics cover complete, repeated, running and partial cycles, constant loads, caching and an 18-plug mobile layout. It also checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
+CI tests offline downloads, invalid inputs and mobile layout in Chromium. Simulated hourly statistics cover gaps, delayed responses, counter resets, spikes and insufficient history. Simulated 5-minute statistics cover complete, repeated, running and partial cycles, constant loads, caching and an 18-plug mobile layout. Interval tests compare the kWh with the rule Home Assistant uses for statistics graphs and cover resets, gaps, partial history, delayed replies and typing during live updates. It also checks live and historical diagram links, meter consistency, shared date selection and JavaScript discovery with simulated plugs. See [local test instructions](CONTRIBUTING.md) and [private security reporting](SECURITY.md).
 
 ## Home Assistant Power
 
