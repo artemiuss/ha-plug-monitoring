@@ -20,6 +20,8 @@
     .warn{color:var(--error-color,#ad3021);overflow-wrap:anywhere}
     button,input,select{background:var(--card-background-color,#fff);font:inherit;color:inherit;border:1px solid var(--divider-color,#bcced8);border-radius:9px;padding:10px}
     input,select{display:block;width:100%;margin:4px 0 10px;color:var(--primary-text-color,#193549);font-size:15px}
+    .toggle{display:flex;align-items:center;gap:8px;margin:8px 0}
+    .toggle input{width:18px;height:18px;margin:0}
     button{cursor:pointer;font-weight:600}
     button:disabled{opacity:.5;cursor:default}
     button.primary{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
@@ -119,6 +121,14 @@
     el.append(input);
     return el;
   }
+  function toggle(label, on, edit) {
+    const el = node("label",null,"toggle"), input = node("input");
+    input.type = "checkbox";
+    input.checked = on;
+    input.onchange = () => edit(input.checked);
+    el.append(input,label);
+    return el;
+  }
   class Editor extends HTMLElement {
     constructor() { super(); this.attachShadow({mode:"open"}); }
     setConfig(config) {
@@ -165,11 +175,18 @@
         message.textContent = "Apply these changes before saving.";
         this.validate();
       }, numeric, empty);
+      // Both sections are on by default, so only a hidden one needs a setting.
+      const section = (key, label) => toggle(label,this.draft[key] !== false,on => {
+        if (on) delete this.draft[key];
+        else this.draft[key] = false;
+        message.textContent = "Apply these changes before saving.";
+        this.validate();
+      });
       const detect = button("Detect sensors", () => {
         this.draft = {...this.draft, ...discover(this.ha)};
         this.render();
       });
-      buildEditor(this, contents, bind);
+      buildEditor(this, contents, bind, section);
       this.shadowRoot.replaceChildren(style.cloneNode(true), detect, contents, message, apply);
       this.validate();
     }
@@ -360,7 +377,7 @@
         "Cycle start must be a positive number of watts or empty.");
     }
   }
-  function buildEditor(editor, root, bind) {
+  function buildEditor(editor, root, bind, section) {
     const c = editor.draft;
     if (!Array.isArray(c.plugs)) c.plugs = [];
     const watts = byUnit(editor.ha,"W"), meters = byUnit(editor.ha,"kWh");
@@ -378,7 +395,9 @@
     }),group("panel",node("h4","Display"),
       bind(c,"sort","Sort by",["power","name"],false,"Default (power)"),
       bind(c,"hours","Interval in hours, 1 to 720, empty for now",null,true),
-      bind(c,"max_plugs","Plugs before Show all, empty for " + shown + ", 0 for every plug",null,true)));
+      bind(c,"max_plugs","Plugs before Show all, empty for " + shown + ", 0 for every plug",null,true),
+      section("show_insights","Show rankings, unusual use and standby"),
+      section("show_graph","Show the daily energy graph")));
   }
   const hour = 3600000;
   function median(values) {
@@ -888,12 +907,12 @@
     const rest = document.createDocumentFragment();
     const plugs = card.config.plugs.map(({name},i) => ({name,color:palette[i % palette.length]}));
     rest.append((card.pick.hours ? showUsage : showLive)(card,view,plugs));
-    showInsights(card,rest);
+    if (card.config.show_insights !== false) showInsights(card,rest);
     showCycles(card);
-    if (!card.graph) void createGraph(card);
+    if (!card.graph && card.config.show_graph !== false) void createGraph(card);
     if (typeof card.graph === "string") {
       rest.append(node("p",card.graph === "loading" ? "Loading history…" : "History unavailable."));
-    } else {
+    } else if (card.graph) {
       card.graph.hass = card.ha;
       // Keep the graph connected when a power reading changes.
       if (card.graph.parentNode !== card.shadowRoot) card.shadowRoot.append(card.graph);
