@@ -9,7 +9,7 @@ assert.equal(manifest.content_in_root,true);
 (async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({offline:true,viewport:{width:420,height:900}});
+    const page = await browser.newPage({offline:true,timezoneId:"UTC",viewport:{width:420,height:900}});
     const errors = [];
     page.setDefaultTimeout(5000);
     page.on("pageerror",err => errors.push(err.message));

@@ -595,55 +595,61 @@
     state.list.append(node("small","Estimated from 5-minute averages. Color: active, gray: resting, blank: no data.","note"));
   }
 
-  async function refreshCycles(card, state) {
+  // Loads a window of statistics, then keeps it current while active() holds.
+  async function follow(card, state, active, draw) {
     clearTimeout(state.timer);
-    if (card.cycles !== state || !state.open || !state.el.isConnected) return;
-    // Recorder writes each five-minute period shortly after it ends.
-    const now = Date.now(), grace = 60000;
-    const end = Math.floor((now - grace) / slot) * slot;
+    if (!active()) return;
+    // Recorder writes each period shortly after it ends.
+    const {step,grace,count,ids,query} = state, now = Date.now();
+    const end = Math.floor((now - grace) / step) * step;
     // Live updates also call this function, so keep the time of a pending retry.
-    const next = end + slot + grace, retry = state.retryAt ?? Infinity;
-    state.timer = setTimeout(() => refreshCycles(card,state),Math.max(0,Math.min(next,retry) - now));
+    const next = end + step + grace, retry = state.retryAt ?? Infinity;
+    state.timer = setTimeout(() => follow(card,state,active,draw),Math.max(0,Math.min(next,retry) - now));
     if (state.loading || (state.tried === end && now < retry)) return;
     state.retryAt = null;
     state.loading = true;
     state.tried = end;
-    if (!state.rows) state.status.textContent = "Loading 24 hours…";
-    const first = end - daySlots * slot;
+    const first = end - count * step;
     // Later requests extend the cache and re-read one hour for late records.
     const from = state.rows ? Math.max(first,Math.min(state.end,end) - hour) : first;
     try {
-      const {plugs} = card.config;
       const stats = await card.ha.callWS({
-        type:"recorder/statistics_during_period", period:"5minute", statistic_ids:plugs.map(p => p.power),
-        start_time:new Date(from).toISOString(), end_time:new Date(end).toISOString(),
-        types:["mean"], units:{power:"W"}
+        type:"recorder/statistics_during_period", ...query, statistic_ids:ids,
+        start_time:new Date(from).toISOString(), end_time:new Date(end).toISOString()
       });
-      state.rows = plugs.map((plug,i) => [
+      state.rows = ids.map((id,i) => [
         ...(state.rows?.[i] ?? []).filter(row => row.start >= first && row.start < from),
-        ...(stats[plug.power] ?? [])
+        ...(stats[id] ?? [])
       ]);
       state.end = end;
       state.failed = false;
       // Recorder can lag behind. Show the previous period and read once more.
-      if (state.retried !== end && !state.rows.some(rows => rows.some(row => row.start === end - slot))) {
+      if (state.retried !== end && !state.rows.some(rows => rows.some(row => row.start === end - step))) {
         state.retried = end;
-        state.end = end - slot;
+        state.end = end - step;
         state.retryAt = now + 30000;
       }
     } catch {
       state.failed = true;
+      state.retryAt = now + 5 * 60000;
     }
     state.loading = false;
-    if (card.cycles !== state) return;
-    drawCycles(card,state);
-    void refreshCycles(card,state);
+    draw();
+    void follow(card,state,active,draw);
+  }
+
+  function refreshCycles(card, state) {
+    void follow(card,state,() => card.cycles === state && state.open && state.el.isConnected,
+      () => { if (card.cycles === state) drawCycles(card,state); });
+    if (state.loading && !state.rows) state.status.textContent = "Loading 24 hours…";
   }
 
   // Stays connected between renders, so live updates cannot close it or steal focus.
   function showCycles(card) {
     const state = card.cycles;
     if (!state.el) {
+      Object.assign(state,{step:slot, grace:60000, count:daySlots, ids:card.config.plugs.map(p => p.power),
+        query:{period:"5minute",types:["mean"],units:{power:"W"}}});
       const details = node("details"), summary = node("summary");
       const closed = "Open to check the last 24 hours";
       state.status = node("small",closed);
@@ -656,13 +662,13 @@
         // A collapsed section does not update, so do not leave old results in its title.
         if (!state.open) state.status.textContent = closed;
         else if (state.rows) drawCycles(card,state);
-        void refreshCycles(card,state);
+        refreshCycles(card,state);
       };
       state.el = node("ha-card",null,"cycles");
       state.el.append(details);
     }
     if (state.el.parentNode !== card.shadowRoot) card.shadowRoot.append(state.el);
-    void refreshCycles(card,state);
+    refreshCycles(card,state);
   }
 
   async function createGraph(card) {
