@@ -278,8 +278,10 @@
     };
     const span = hours => { choose({hours}); view.fill(); };
     input.oninput = () => mark(false);
+    const empty = () => !input.value && !input.validity.badInput;
+    input.onblur = () => { if (empty()) view.fill(); };
     input.onchange = () => {
-      if (!input.value && !input.validity.badInput) return view.fill();
+      if (empty()) return;
       if (validHours(+input.value)) span(+input.value);
       else mark(true);
     };
@@ -867,7 +869,7 @@
         row.append(node("b",hours ? "No history" : "Unavailable","wide"));
         return row;
       }
-      const watts = hours && value > 0 && value < 10 ? value.toFixed(1) : Math.round(value);
+      const watts = hours && value > 0 && value < 9.95 ? value.toFixed(1) : Math.round(value);
       row.append(bar(value ? 100 * value / scale : 0,color),node("b",watts + (hours ? "" : " W")));
       if (hours) row.append(node("span",amount(energy),"kwh"));
       return row;

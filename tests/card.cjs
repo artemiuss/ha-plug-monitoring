@@ -13,7 +13,9 @@ assert.equal(manifest.content_in_root,true);
     const errors = [];
     page.setDefaultTimeout(5000);
     page.on("pageerror",err => errors.push(err.message));
-    await page.setContent('<body style="margin:14px;background:#eff4f7"></body>');
+    // A real origin, so the card can use session storage.
+    await page.route("**/*",route => route.fulfill({contentType:"text/html",body:'<body style="margin:14px;background:#eff4f7"></body>'}));
+    await page.goto("http://card.test/");
     await page.coverage.startJSCoverage({reportAnonymousScripts:true});
     await page.addScriptTag({path:path.resolve(__dirname, "..", manifest.filename)});
     await page.evaluate(type => {
@@ -574,6 +576,392 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await page.evaluate(() => probe.shadowRoot.textContent),/Cycle start must be a positive number/);
     assert.equal(await page.locator(".cycles").count(),0);
     console.log("PASS appliance cycles, constant loads, gaps, thresholds, caching and 18 plugs");
+    // Sorting and intervals. Every plug keeps the color of its place in the configuration.
+    await page.evaluate(() => {
+      const minute = 60000, hour = 60 * minute;
+      window.newest = Date.parse("2026-12-02T18:30:00Z");
+      const ago = hours => newest - hours * hour, colors = ["#217db6","#12998b","#e2a02f","#9771ce","#e57959"];
+      // Live watts, average watts, then what is wrong with the history.
+      const loads = {
+        "AC 2":[100,500], "Network 2":[12,10], AC:[1500,900,{reset:ago(12)}],
+        Network:[14,12,{skip:t => t >= ago(10) && t < ago(8), blank:t => t >= ago(11) && t < ago(10)}],
+        Heater:[null,1200,{skip:t => t < Date.parse("2026-11-29T18:00:00Z")}],
+        Pump:[300,60,{drop:Date.parse("2026-12-02T14:00:00Z")}],
+        Spare:[0,0,{skip:() => true}], Lamp:[40,40,{skip:t => t >= Date.parse("2026-12-02T16:00:00Z")}]
+      };
+      const states = {"sensor.home":{state:"3000",attributes:{unit_of_measurement:"W"}}};
+      window.useConfig = {total:"sensor.home",show_insights:false,plugs:Object.entries(loads).map(([name,[watts]],i) => {
+        states["sensor.w" + i] = {state:String(watts ?? "unavailable"),attributes:{unit_of_measurement:"W"}};
+        states["sensor.k" + i] = {state:"1",attributes:{unit_of_measurement:"kWh"}};
+        return {name,power:"sensor.w" + i,energy:"sensor.k" + i};
+      })};
+      // Rows of one meter. Like Recorder, the sum carries on when the meter state resets.
+      window.meterRows = (name, period, from, to) => {
+        const [,watts,{reset,skip,blank,drop} = {}] = loads[name], step = period === "hour" ? hour : 5 * minute, rows = [];
+        for (let start = from; start + step <= to; start += step) {
+          const energy = 700 + watts * (start + step - Date.parse("2026-10-01T00:00:00Z")) / hour / 1000;
+          if (skip?.(start)) continue;
+          rows.push({start,end:start+step,state:start >= reset ? energy - 700 : energy,
+            sum:blank?.(start) ? null : energy - (start >= drop ? 50 : 0)});
+        }
+        return rows;
+      };
+      // Home Assistant's rule for the "change" statistic, which its statistics graph adds up:
+      // each sum minus the previous one, starting from the last sum before the period.
+      window.graphTotal = (name, period, from, to) => {
+        let last = meterRows(name,period,from - 48 * hour,from).filter(row => row.sum !== null).at(-1).sum, total = 0;
+        for (const {sum} of meterRows(name,period,from,to)) {
+          if (sum === null) continue;
+          total += sum - last;
+          last = sum;
+        }
+        return total;
+      };
+      window.useRequests = [];
+      window.useStats = request => Object.fromEntries(useConfig.plugs.map(({name,energy}) =>
+        [energy,meterRows(name,request.period,Date.parse(request.start_time),Date.parse(request.end_time))]).filter(([,rows]) => rows.length));
+      window.useHass = {states,callWS:async request => { useRequests.push(request); return useStats(request); }};
+      window.show = (config, hass = useHass) => {
+        const next = document.createElement(probe.localName);
+        next.setConfig(config);
+        next.hass = hass;
+        probe.replaceWith(next);
+        window.probe = next;
+      };
+      window.list = () => Array.from(probe.shadowRoot.querySelectorAll(".row"),row => {
+        const fill = row.querySelector(".bar"), index = useConfig.plugs.findIndex(p => p.name === row.firstChild.textContent.replace("*",""));
+        const probeColor = document.createElement("i");
+        probeColor.style.color = index < 0 ? "#90a0ae" : colors[index % 5];
+        if (fill && fill.style.backgroundColor !== probeColor.style.color) throw Error("wrong color for " + row.textContent);
+        return Array.from(row.children).filter(el => !el.matches(".track")).map(el => el.textContent).join(" ");
+      });
+      Date.now = () => newest;
+      document.body.replaceChildren(probe);
+      show({...useConfig,max_plugs:0});
+    });
+    const main = () => page.evaluate(() => probe.shadowRoot.querySelector("ha-card").innerText);
+    const list = () => page.evaluate(() => list());
+    const asked = () => page.evaluate(() => useRequests.length);
+    const press = name => page.getByRole("button",{name,exact:true}).click();
+    const pressed = () => page.evaluate(() => Array.from(probe.shadowRoot.querySelectorAll("[aria-pressed=true]"),el => el.textContent));
+    const update = (time = "2026-12-02T18:30:00Z", hass = "useHass") => at(time,hass);
+    const byPower = ["AC 1500 W","Pump 300 W","AC 2 100 W","Lamp 40 W","Network 14 W","Network 2 12 W","Spare 0 W","Heater Unavailable"];
+    assert.deepEqual(await list(),byPower);
+    assert.deepEqual(await pressed(),["Now","Power ↓"]);
+    await press("Sort by name");
+    assert.deepEqual(await list(),["AC 1500 W","AC 2 100 W","Heater Unavailable","Lamp 40 W","Network 14 W","Network 2 12 W","Pump 300 W","Spare 0 W"]);
+    assert.deepEqual(await pressed(),["Now","Name ↑"]);
+    // Other loads stays last, even when it draws the most or sorts before other names.
+    await page.evaluate(() => {
+      window.fullHass = {...useHass,states:{...useHass.states,"sensor.w4":{state:"20",attributes:{unit_of_measurement:"W"}}}};
+      probe.hass = fullHass;
+    });
+    assert.equal((await list()).at(-1),"Other loads 1014 W");
+    await press("Sort by power");
+    assert.equal((await list()).at(-1),"Other loads 1014 W");
+    await page.evaluate(() => show({...useConfig,sort:"name",max_plugs:3}));
+    assert.deepEqual(await list(),["AC 1500 W","AC 2 100 W","Heater Unavailable"]);
+    assert.equal(await asked(),0);
+
+    // An interval reads the energy meters only. 5-minute rows up to 24 hours.
+    await page.evaluate(() => show({...useConfig,max_plugs:0}));
+    await press("24 h");
+    await page.getByText("Through Dec 2, 18:25").waitFor();
+    assert.deepEqual(await page.evaluate(() => useRequests),[{type:"recorder/statistics_during_period",period:"5minute",
+      types:["sum"],units:{energy:"kWh"},statistic_ids:await page.evaluate(() => useConfig.plugs.map(p => p.energy)),
+      start_time:"2026-12-01T18:15:00.000Z",end_time:"2026-12-02T18:25:00.000Z"}]);
+    // A gap between two readings loses nothing. A drop, a missing end or no rows never count as zero.
+    assert.deepEqual(await list(),["Heater 1200 28.80","AC 900 21.60","AC 2 500 12.00","Pump* 60 0.26","Lamp* 40 0.86",
+      "Network 12 0.29","Network 2 10 0.24","Spare No history"]);
+    assert.match(await main(),/Through Dec 2, 18:25 · \* partial history: Pump 4 h 20 min, Lamp 21 h 35 min/);
+    assert.doesNotMatch(await main(),/Other loads|3000 W|Remainder/);
+    const equal = async (period, hours, end) => assert.deepEqual(await page.evaluate(([period,hours,end]) => {
+      const to = Date.parse(end), from = to - hours * 3600000, wrong = [];
+      const shown = Array.from(probe.shadowRoot.querySelectorAll(".row"),row => row.textContent);
+      for (const name of ["AC 2","Network 2","AC","Network"]) {
+        const total = graphTotal(name,period,from,to), expected = name + (total / hours * 1000).toFixed(0) + total.toFixed(2);
+        if (!shown.includes(expected)) wrong.push(expected);
+      }
+      return wrong;
+    },[period,hours,end]),[]);
+    await equal("5minute",24,"2026-12-02T18:25:00Z");
+    // A plug added three days ago is averaged over the time it has been measured.
+    await press("7 d");
+    await page.getByText("Through Dec 2, 18:00").waitFor();
+    assert.deepEqual(await page.evaluate(() => [useRequests[1].period,useRequests[1].start_time,useRequests[1].end_time]),
+      ["hour","2026-11-25T16:00:00.000Z","2026-12-02T18:00:00.000Z"]);
+    assert.equal((await list())[0],"Heater* 1200 85.20");
+    assert.match(await main(),/Heater 71 h/);
+    await equal("hour",168,"2026-12-02T18:00:00Z");
+    if (process.env.CARD_PNG) {
+      await page.setViewportSize({width:440,height:900});
+      await page.locator("ha-card").first().screenshot({path:path.join(path.dirname(process.env.CARD_PNG),"interval.png")});
+    }
+    await press("Sort by name");
+    assert.deepEqual((await list()).map(row => row.replace(/[* ]+[\d.]+ [\d.]+$/,"")),
+      ["AC","AC 2","Heater","Lamp","Network","Network 2","Pump","Spare No history"]);
+    await press("Sort by average power");
+    // Cached intervals and live updates request nothing.
+    await press("24 h");
+    await press("Now");
+    assert.deepEqual(await list(),byPower);
+    await press("7 d");
+    await update("2026-12-02T18:30:20Z");
+    assert.equal(await asked(),2);
+    // The next period only reads the last hour. An hourly interval waits for the next hour.
+    await press("24 h");
+    await update("2026-12-02T18:31:30Z");
+    await page.getByText("Through Dec 2, 18:30").waitFor();
+    assert.deepEqual(await page.evaluate(() => useRequests.slice(2).map(r => [r.start_time,r.end_time])),
+      [["2026-12-02T17:25:00.000Z","2026-12-02T18:30:00.000Z"]]);
+    await equal("5minute",24,"2026-12-02T18:30:00Z");
+    await press("7 d");
+    await update("2026-12-02T19:04:00Z");
+    assert.equal(await asked(),3);
+    await update("2026-12-02T19:05:30Z");
+    await page.getByText("Through Dec 2, 19:00").waitFor();
+    assert.equal(await asked(),4);
+    await equal("hour",168,"2026-12-02T19:00:00Z");
+    console.log("PASS sorting, intervals, resets, gaps, partial history and caching");
+
+    // A slow reply for another interval or configuration never replaces the shown one.
+    await page.evaluate(() => {
+      window.waiting = {};
+      window.heldHass = {...useHass,callWS:request => new Promise((resolve,reject) => {
+        useRequests.push(request);
+        waiting[Date.parse(request.end_time) - Date.parse(request.start_time)] = {reply:() => resolve(useStats(request)),reject};
+      })};
+      window.release = (hours, step) => waiting[(hours * 12 + 2 * step) * 300000].reply();
+      Date.now = () => newest;
+      show({...useConfig,max_plugs:0},heldHass);
+    });
+    await press("7 d");
+    await press("1 h");
+    assert.match(await main(),/Loading energy history/);
+    assert.deepEqual(await list(),[]);
+    await page.evaluate(() => release(168,12));
+    await page.waitForTimeout(20);
+    assert.match(await main(),/Loading energy history/);
+    await page.evaluate(() => release(1,1));
+    await page.getByText("Through Dec 2, 18:25").waitFor();
+    assert.equal((await list())[0],"Heater 1200 1.20");
+    // The late reply was kept for its own interval.
+    const before = await asked();
+    await press("7 d");
+    assert.equal((await list())[0],"Heater* 1200 85.20");
+    assert.equal(await asked(),before);
+    await press("30 d");
+    await page.evaluate(() => { probe.setConfig({...useConfig,hours:24}); release(720,12); });
+    await page.waitForTimeout(20);
+    assert.match(await main(),/Loading energy history/);
+    assert.deepEqual(await pressed(),["24 h","Avg W ↓"]);
+    // A failure is retried after five minutes and never clears earlier results.
+    await page.evaluate(() => { window.brokenHass = {...useHass,callWS:async request => { useRequests.push(request); throw Error("denied"); }}; });
+    await page.evaluate(() => { useRequests.length = 0; show({...useConfig,hours:168},brokenHass); });
+    await page.getByText("Energy history unavailable").waitFor();
+    await update("2026-12-02T18:34:50Z","brokenHass");
+    assert.equal(await asked(),1);
+    await update("2026-12-02T18:35:00Z");
+    await page.getByText("Through Dec 2, 18:00").waitFor();
+    await update("2026-12-02T19:05:30Z","brokenHass");
+    await page.getByText("Update failed · through Dec 2, 18:00").waitFor();
+    assert.equal((await list())[0],"Heater* 1200 85.20");
+    assert.equal(await asked(),3);
+    // While Recorder lags, show the previous period in full and read once more.
+    await page.evaluate(() => {
+      useRequests.length = 0;
+      window.late = true;
+      Date.now = () => newest;
+      window.lateHass = {...useHass,callWS:async request => {
+        useRequests.push(request);
+        const stats = useStats(request);
+        if (late) for (const rows of Object.values(stats)) if (rows.at(-1).end === Date.parse(request.end_time)) rows.pop();
+        return stats;
+      }};
+      show({...useConfig,hours:1},lateHass);
+    });
+    await page.getByText("Through Dec 2, 18:20").waitFor();
+    assert.equal((await list())[0],"Heater 1200 1.20");
+    await update("2026-12-02T18:30:20Z","lateHass");
+    assert.equal(await asked(),1);
+    await page.evaluate(() => { late = false; });
+    await update("2026-12-02T18:30:30Z","lateHass");
+    await page.getByText("Through Dec 2, 18:25").waitFor();
+    assert.equal(await asked(),2);
+    console.log("PASS interval stale replies, retries and Recorder lag");
+
+    // Live updates arrive between keystrokes. Focus and half-typed text stay.
+    await page.evaluate(() => { useRequests.length = 0; Date.now = () => newest; show({...useConfig,max_plugs:2}); });
+    const hours = page.getByLabel("Interval in hours, 1 to 720");
+    const focused = () => page.evaluate(() => probe.shadowRoot.activeElement?.getAttribute("aria-label") ?? probe.shadowRoot.activeElement?.textContent);
+    await hours.focus();
+    for (const key of "168") {
+      await page.keyboard.press(key);
+      await update();
+    }
+    assert.equal(await hours.inputValue(),"168");
+    assert.equal(await focused(),"Interval in hours, 1 to 720");
+    assert.equal(await asked(),0);
+    // A typed preset selects its button. Any other length stays in the field.
+    await page.keyboard.press("Enter");
+    await page.getByText("Through Dec 2, 18:00").waitFor();
+    assert.deepEqual(await pressed(),["7 d","Avg W ↓"]);
+    assert.equal(await hours.inputValue(),"");
+    await hours.pressSequentially("6");
+    await page.keyboard.press("Enter");
+    await page.getByText("Through Dec 2, 18:25").waitFor();
+    assert.deepEqual(await pressed(),["Avg W ↓"]);
+    assert.equal((await list())[1],"AC 900 5.40");
+    for (const bad of ["0","721","1.5","-3","e"]) {
+      await hours.press("Control+a");
+      await hours.pressSequentially(bad);
+      await page.keyboard.press("Enter");
+      await update();
+      assert.equal(await hours.getAttribute("aria-invalid"),"true",bad);
+      assert.match(await main(),/Enter a whole number from 1 to 720/);
+    }
+    assert.equal(await asked(),2);
+    // An emptied field returns to the interval in use.
+    await hours.press("Control+a");
+    await hours.press("Backspace");
+    await page.keyboard.press("Tab");
+    assert.equal(await hours.inputValue(),"6");
+    assert.doesNotMatch(await main(),/whole number/);
+    // Keyboard only: sort and expand keep focus across updates.
+    assert.equal(await focused(),"Sort by name");
+    await page.keyboard.press("Space");
+    await update();
+    assert.equal(await focused(),"Sort by name");
+    assert.equal((await list()).length,2);
+    const more = page.getByRole("button",{name:/^Show/});
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await update();
+    assert.equal(await focused(),"Show fewer");
+    assert.equal(await more.getAttribute("aria-expanded"),"true");
+    assert.equal((await list()).length,8);
+
+    // Switching dashboard tabs builds a new card. A changed configuration starts from its own defaults.
+    await page.evaluate(() => show({...useConfig,max_plugs:2}));
+    assert.deepEqual(await pressed(),["Name ↑"]);
+    assert.equal(await hours.inputValue(),"6");
+    assert.equal((await list()).length,8);
+    await page.evaluate(() => show({...useConfig,max_plugs:2,hours:24}));
+    assert.deepEqual(await pressed(),["24 h","Avg W ↓"]);
+    await page.evaluate(() => show({...useConfig,max_plugs:2,hours:0,sort:"name"}));
+    assert.deepEqual(await pressed(),["Now","Name ↑"]);
+    // The card still works where the browser blocks storage.
+    await page.evaluate(() => {
+      window.storage = Object.getOwnPropertyDescriptor(window,"sessionStorage");
+      Object.defineProperty(window,"sessionStorage",{configurable:true,get() { throw Error("blocked"); }});
+      show({...useConfig,max_plugs:2});
+    });
+    await press("1 h");
+    await page.getByText("Through Dec 2, 18:25").waitFor();
+    await page.evaluate(() => Object.defineProperty(window,"sessionStorage",storage));
+    console.log("PASS typed intervals, keyboard use, live updates and remembered selection");
+
+    // 18 plugs on one line each, without overflow, in readable colors.
+    await page.evaluate(() => {
+      window.manyConfig = {...cycleConfig,show_insights:false,hours:0};
+      window.manyHass = {...cycleHass,states:Object.fromEntries(Object.entries(cycleHass.states).map(([id,state],i) =>
+        [id,id.startsWith("sensor.p") ? {...state,state:String(i * 70)} : id === "sensor.home" ? {...state,state:"30000"} : state])),
+        callWS:async request => Object.fromEntries(cycleConfig.plugs.map(({energy},i) => {
+          const step = request.period === "hour" ? 3600000 : 300000, rows = [];
+          for (let start = Date.parse(request.start_time); start < Date.parse(request.end_time); start += step)
+            rows.push({start,end:start+step,sum:500 + (i + 1) * (start - newest) / 3600000 * 0.12});
+          return [energy,rows];
+        }))};
+      show(manyConfig,manyHass);
+    });
+    assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),6);
+    await press("Show all (18)");
+    assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),19);
+    for (const mode of ["light","dark"]) {
+      await page.evaluate(dark => {
+        document.body.style.cssText = dark ?
+          "margin:12px;background:#0b1720;--primary-text-color:#eef7fa;--secondary-text-color:#acc6d5;--card-background-color:#142835;--secondary-background-color:#1e3b4b;--divider-color:#345263;--primary-color:#5ed5be" :
+          "margin:12px;background:#eff4f7";
+      },mode === "dark");
+      for (const name of ["Now","30 d"]) {
+        await press(name);
+        if (name !== "Now") await page.getByText("Through Dec 2, 18:00").waitFor();
+        for (const width of [320,360,500]) {
+          await page.setViewportSize({width,height:900});
+          const size = await page.evaluate(() => {
+            const root = probe.shadowRoot, table = root.querySelector(".table");
+            const inside = Array.from(table.querySelectorAll("*")).every(el => el.getBoundingClientRect().right <= table.getBoundingClientRect().right + 1);
+            const rgb = text => text.match(/[\d.]+/g).slice(0,3).map(Number);
+            const light = color => rgb(color).map(n => n / 255).map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+              .reduce((sum,n,i) => sum + n * [0.2126,0.7152,0.0722][i],0);
+            const back = light(getComputedStyle(root.querySelector("ha-card")).backgroundColor);
+            const contrast = Math.min(...Array.from(root.querySelectorAll("button,.intervals input,.row span,.row b"),el => {
+              const text = light(getComputedStyle(el).color);
+              return (Math.max(text,back) + 0.05) / (Math.min(text,back) + 0.05);
+            }));
+            return {inside,contrast,table:table.offsetHeight,overflow:document.documentElement.scrollWidth > innerWidth || root.querySelector("ha-card").scrollWidth > root.querySelector("ha-card").clientWidth,
+              buttons:Math.min(...Array.from(root.querySelectorAll("ha-card:not(.cycles) button"),el => el.offsetHeight))};
+          });
+          const label = [mode,name,width,JSON.stringify(size)].join(" ");
+          assert(size.inside && !size.overflow,label);
+          assert(size.contrast >= 4.5,label);
+          assert(size.buttons >= 24,label);
+          // The old two-line rows took about 950 px.
+          if (width > 320) assert(size.table < 580,label);
+          if (process.env.GALLERY)
+            await page.locator(type).screenshot({path:path.join(process.env.GALLERY,["plugs",name.replace(" ",""),mode,width].join("-") + ".png")});
+        }
+      }
+    }
+    await press("Show fewer");
+    assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),6);
+    console.log("PASS 18 one-line plugs, contrast and widths from 320 px");
+
+    // Hidden sections request nothing.
+    const sections = async config => {
+      await page.evaluate(config => {
+        window.spec = null;
+        useRequests.length = 0;
+        show({...useConfig,show_insights:true,...config});
+      },config);
+      await page.waitForTimeout(20);
+      return [await page.evaluate(() => useRequests.length),await page.evaluate(() => !!spec),/Top energy users/.test(await main())];
+    };
+    assert.deepEqual(await sections({}),[1,true,true]);
+    assert.deepEqual(await sections({show_insights:false}),[0,true,false]);
+    assert.deepEqual(await sections({show_graph:false}),[1,false,true]);
+    for (const [bad,message] of [[{sort:"size"},/Sort must be/],[{hours:1.5},/from 1 to 720/],[{hours:721},/from 1 to 720/],
+        [{hours:"24"},/from 1 to 720/],[{max_plugs:-1},/Plugs before Show all/]]) {
+      await page.evaluate(bad => show({...useConfig,...bad}),bad);
+      assert.match(await main(),message);
+      assert.equal(await page.getByRole("button").count(),0);
+    }
+    // The editor writes only the settings that differ from the defaults.
+    await page.evaluate(() => {
+      const next = probe.constructor.getConfigElement();
+      next.setConfig(useConfig);
+      next.hass = useHass;
+      next.addEventListener("config-changed",e => { window.result = e.detail.config; });
+      probe.replaceWith(next);
+    });
+    const edited = async () => {
+      await page.getByRole("button",{name:"Apply settings"}).click();
+      return page.evaluate(() => { const {total,plugs,...rest} = result; return rest; });
+    };
+    await page.getByLabel("Sort by").selectOption("name");
+    await page.getByLabel(/^Interval in hours/).fill("48");
+    await page.getByLabel(/^Plugs before Show all/).fill("0");
+    await page.getByLabel(/^Show rankings/).check();
+    await page.getByLabel(/^Show the daily/).uncheck();
+    assert.deepEqual(await edited(),{sort:"name",hours:48,max_plugs:0,show_graph:false});
+    await page.getByLabel(/^Interval in hours/).fill("800");
+    assert(await page.getByRole("button",{name:"Apply settings"}).isDisabled());
+    await page.getByLabel(/^Interval in hours/).fill("");
+    await page.getByLabel(/^Plugs before Show all/).fill("");
+    await page.getByLabel("Sort by").selectOption("");
+    await page.getByLabel(/^Show the daily/).check();
+    assert.deepEqual(await edited(),{});
+    console.log("PASS section options, invalid settings and editor fields");
     const scripts = await page.coverage.stopJSCoverage();
     const source = require("node:fs").readFileSync(path.resolve(__dirname, "..", manifest.filename), "utf8");
     const entry = scripts.find(s => s.source?.startsWith(source));
