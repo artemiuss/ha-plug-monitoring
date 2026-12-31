@@ -43,13 +43,13 @@ The dashboard card includes the analysis below. It needs no third-party chart de
 
 - **Sort.** Plugs are listed by power, highest first. Select **Name** or **Power** above the list to change the order. **Other loads** comes last, and plugs without a reading follow the others when sorting by power. Each plug keeps its color in every order.
 - **Interval.** **Now** shows live watts. Select 1 h, 24 h, 7 d or 30 d, or type 1 to 720 hours, to see each plug's average watts and kWh. The list is then sorted by the average.
-- **Long lists.** The first six plugs are shown. **Show all** lists the rest, including Other loads. Set `max_plugs: 0` to always show every plug.
+- **Long lists.** The first six plugs are shown. **Show all** lists the rest. Set `max_plugs: 0` to always show every plug.
 
-The kWh value is the difference between two Recorder sums of the energy meter, so it matches a Home Assistant statistics graph for the same period and allows for meter resets. Average watts are that energy divided by the hours. Up to 24 hours the card reads 5-minute statistics, above that hourly ones. The time below the list is the end of the last finished period.
+The kWh value is the difference between two Recorder sums of the energy meter, so without a mark it matches a Home Assistant statistics graph for the same period. It allows for meter resets. Average watts are that energy divided by the hours. Up to 24 hours the card reads 5-minute statistics, above that hourly ones. The time below the list is the end of the last finished period.
 
 A plug marked **\*** has no reading at the start or end of the interval, for example because it was added three days ago. Its kWh and average cover only the measured time, which is listed below. The card also restarts from a point where the sum decreases. A gap between two readings needs no mark because the meter keeps counting. **No history** means that there is nothing to compare. Missing readings never count as zero.
 
-Intervals leave out **Other loads**. The whole-home sensor measures watts, and subtracting metered energy from averaged power would mix two sources.
+To see **Other loads** in an interval, set `total_energy` to a cumulative whole-home meter in kWh. The whole-home power sensor is not used for this because averaged watts and metered energy are different sources. The row is hidden if a plug or the whole-home meter has partial or no history, or if the plugs add up to more than the whole home.
 
 The browser tab remembers the selected order and interval when you switch dashboards or reload. A new tab, or a change to the card settings, starts from the configured defaults. All of these settings are optional and are also in the editor:
 
@@ -58,9 +58,10 @@ type: custom:ha-plug-monitoring
 sort: power              # power or name, default power
 hours: 0                 # 1 to 720, default 0 for live watts
 max_plugs: 6             # plugs before Show all, 0 for every plug, default 6
-show_insights: true      # rankings, unusual use and standby, default true
+show_insights: true      # rankings and standby, default true
 show_graph: true         # daily energy graph, default true
 total: sensor.home_load_power
+total_energy: sensor.home_load_energy   # only for Other loads in intervals, default empty
 plugs:
   - name: Desk fan
     power: sensor.fan_plug_power
@@ -72,7 +73,7 @@ plugs:
 The example shows Office using 3.60 kWh over 24 hours against a usual 0.90 kWh. Kitchen leads the week at 16.80 kWh. Studio appears to draw 3.5 W in standby, adding up to 0.39 kWh over 112 observed hours.
 
 - **Top energy users** shows the three highest totals among configured plugs for each period. Each bar compares a plug with the leader in its column. Other loads are excluded. A missing or duplicate hourly record or a decrease in the Recorder sum invalidates that period for that plug. Unchanged sums count as zero use. The card reports how many plugs qualified.
-- **Unusually high use** compares the latest 24 hours with the median of at least four complete 24-hour periods from the previous six. The increase must exceed all three thresholds of 0.10 kWh, 50% of the median and three median absolute deviations. An instantaneous wattage spike alone cannot trigger a warning. Check for longer runs, changed routines or meter problems.
+- **Unusually high use** compares the latest 24 hours with the median of at least four complete 24-hour periods from the previous six. The increase must exceed all three thresholds of 0.10 kWh, 50% of the median and three median absolute deviations. An instantaneous wattage spike alone cannot trigger a warning. Check for longer runs, changed routines or meter problems. With `show_insights: false` only this warning is shown, and only when there is an increase.
 - **Estimated standby** shows the average power and energy during sustained low-load hours over the last week. At least 48 hours of valid power statistics are required. The card looks for at least six hours across two or more 24-hour periods in stretches of at least three consecutive hours. Gaps break a stretch. The appliance must also have spent at least two hours drawing 25 W or more and at least three times its typical low power.
 
 Standby candidates stay between 0.3 and 15 W. The hourly range must fit within 0.5 W or 20% of the mean, whichever is larger. Each hourly mean must be within 0.3 W or 20% of the median candidate, whichever is larger. A small continuous load without a distinct active state does not qualify. Some appliances use low power while working, so treat standby as an estimate. Only observed low-load hours contribute to the displayed kWh.

@@ -64,7 +64,7 @@
     .cycles h3{display:inline}
     .cycles .line{margin-top:8px;font-size:14px}
     .strip{height:8px;border-radius:3px;margin:4px 0}
-    main{container-type:inline-size}
+    .main{container-type:inline-size}
     @container (max-width:290px){
       .table.usage{grid-template-columns:minmax(0,1fr) 0 max-content max-content;column-gap:8px}
       .usage .track{display:none}
@@ -175,7 +175,7 @@
         message.textContent = "Apply these changes before saving.";
         this.validate();
       }, numeric, empty);
-      // Both sections are on by default, so only a hidden one needs a setting.
+      // Sections are on by default, so only a hidden one needs a setting.
       const section = (key, label) => toggle(label,this.draft[key] !== false,on => {
         if (on) delete this.draft[key];
         else this.draft[key] = false;
@@ -201,11 +201,14 @@
     disconnectedCallback() {
       clearTimeout(this.refresh);
       clearTimeout(this.cycles?.timer);
+      this.stopUsage();
       this.insights = null;
     }
+    stopUsage() { for (const {timer} of Object.values(this.usage ?? {})) clearTimeout(timer); }
     setConfig(config) {
       clearTimeout(this.refresh);
       clearTimeout(this.cycles?.timer);
+      this.stopUsage();
       this.insights = null;
       this.graph?.remove?.();
       this.graph = null;
@@ -253,7 +256,7 @@
   }
 
   function createView(card) {
-    const view = {status:node("div"), error:node("p",null,"warn"), main:node("main"), energy:node("small","kWh"), rows:node("div"), rest:node("div")};
+    const view = {status:node("div"), error:node("p",null,"warn"), main:node("div",null,"main"), energy:node("small","kWh"), rows:node("div"), rest:node("div")};
     const choose = change => {
       Object.assign(card.pick,change);
       try { sessionStorage.setItem(type + JSON.stringify(card.config),JSON.stringify(card.pick)); } catch {}
@@ -364,17 +367,21 @@
     check(!c.hours || validHours(c.hours), "Interval must be a whole number of hours from 1 to 720, or 0 for now.");
     check(c.max_plugs == null || (Number.isInteger(c.max_plugs) && c.max_plugs >= 0),
       "Plugs before Show all must be a whole number, or 0 for every plug.");
+    function energyMeter(id) {
+      meter(id, "kWh");
+      const stateClass = hass.states[id].attributes.state_class;
+      check(!stateClass || ["total","total_increasing"].includes(stateClass), "Choose cumulative kWh sensors.");
+    }
     meter(c.total, "W");
+    if (c.total_energy) energyMeter(c.total_energy);
     check(Array.isArray(c.plugs) && c.plugs.length, "Add a plug or detect compatible sensors.");
     for (const plug of c.plugs) {
       check(typeof plug?.name === "string" && plug.name.trim(), "Enter a label for every plug.");
       meter(plug.power, "W");
-      meter(plug.energy, "kWh");
+      energyMeter(plug.energy);
       const source = hass.entities?.[plug.power]?.device_id;
       const target = hass.entities?.[plug.energy]?.device_id;
       check(!source || !target || source === target, "Choose power and energy meters from the same device.");
-      const stateClass = hass.states[plug.energy].attributes.state_class;
-      check(!stateClass || ["total","total_increasing"].includes(stateClass), "Choose cumulative kWh sensors.");
       check(plug.cycle_watts == null || (Number.isFinite(plug.cycle_watts) && plug.cycle_watts > 0),
         "Cycle start must be a positive number of watts or empty.");
     }
@@ -384,7 +391,8 @@
     if (!Array.isArray(c.plugs)) c.plugs = [];
     const watts = byUnit(editor.ha,"W"), meters = byUnit(editor.ha,"kWh");
     root.append(node("p","Review detected pairs. Include each appliance once. History needs cumulative energy meters."),
-      bind(c,"total","Whole-home power (W)",watts));
+      bind(c,"total","Whole-home power (W)",watts),
+      bind(c,"total_energy","Whole-home energy (kWh), optional, for Other loads in intervals",meters,false,"None"));
     c.plugs.forEach((plug,i) => {
       const remove = button("Remove", () => { c.plugs.splice(i,1); editor.render(); });
       root.append(group("panel",group("line",node("b","Plug " + (i+1)), remove),
@@ -398,7 +406,7 @@
       bind(c,"sort","Sort by",["power","name"],false,"Default (power)"),
       bind(c,"hours","Interval in hours, 1 to 720, empty for now",null,true),
       bind(c,"max_plugs","Plugs before Show all, empty for " + shown + ", 0 for every plug",null,true),
-      section("show_insights","Show rankings, unusual use and standby"),
+      section("show_insights","Show rankings and standby"),
       section("show_graph","Show the daily energy graph")));
   }
   const hour = 3600000;
@@ -500,7 +508,7 @@
     try {
       const stats = await card.ha.callWS({
         type:"recorder/statistics_during_period", period:"hour",
-        statistic_ids:plugs.flatMap(p => [p.energy,p.power]),
+        statistic_ids:plugs.flatMap(p => card.config.show_insights === false ? p.energy : [p.energy,p.power]),
         start_time:new Date(end - 169 * hour).toISOString(), end_time:new Date(end).toISOString(),
         types:["sum","min","mean","max"], units:{energy:"kWh",power:"W"}
       });
@@ -558,21 +566,26 @@
       card.refresh = setTimeout(() => card.render(),end + hour + grace - now);
       void loadInsights(card,request);
     }
-    const {rows,failed} = card.insights;
+    const {rows,failed} = card.insights, full = card.config.show_insights !== false;
     if (!rows) {
-      body.append(node("small",failed ? "Plug statistics unavailable. Check Recorder access." :
+      if (full) body.append(node("small",failed ? "Plug statistics unavailable. Check Recorder access." :
         "Loading plug statistics…","note"));
       return;
     }
-    body.append(group("line heading",node("h3","Top energy users"),node("small","Through " + stamp(end))),
+    if (full) body.append(group("line heading",node("h3","Top energy users"),node("small","Through " + stamp(end))),
       group("ranks",ranking(rows,"day","Last 24 hours"),ranking(rows,"week","Last 7 days")));
     const panel = group("panel insights",node("h4","Unusually high use · 24 h"));
-    const comparable = rows.filter(r => r.high !== null);
-    for (const row of comparable.filter(r => r.high)) {
+    const comparable = rows.filter(r => r.high !== null), unusual = comparable.filter(r => r.high);
+    for (const row of unusual) {
       panel.append(group("line",node("span",row.name),node("b",kwh(row.day))),
         node("small","Usual daily median " + kwh(row.baseline)));
     }
-    if (comparable.length && !comparable.some(r => r.high)) panel.append(node("small","No unusual increases."));
+    // The warning itself shows even when the rest of the analysis is hidden.
+    if (!full) {
+      if (unusual.length) body.append(panel);
+      return;
+    }
+    if (comparable.length && !unusual.length) panel.append(node("small","No unusual increases."));
     coverage(panel,rows,comparable.length,"enough daily history");
     panel.append(node("h4","Estimated standby · 7 days"));
     const detected = rows.filter(r => r.idle).sort((a,b) => b.idle.wh - a.idle.wh);
@@ -798,7 +811,8 @@
   // requested for, so switching quickly cannot show another interval's numbers.
   function loadUsage(card) {
     const {pick,config} = card, {hours} = pick, fine = hours <= 24, step = fine ? slot : hour;
-    const state = card.usage[hours] ??= {step, grace:fine ? 60000 : 5 * 60000, ids:config.plugs.map(p => p.energy),
+    const state = card.usage[hours] ??= {step, grace:fine ? 60000 : 5 * 60000, 
+      ids:[...config.plugs.map(p => p.energy),...(config.total_energy ? [config.total_energy] : [])],
       // One more row for the start of the interval and one in case Recorder lags.
       count:hours * hour / step + 2, query:{period:fine ? "5minute" : "hour",types:["sum"],units:{energy:"kWh"}}};
     void follow(card,state,() => card.usage[card.pick.hours] === state && card.isConnected,() => {
@@ -862,8 +876,8 @@
     view.energy.hidden = !hours;
     view.more.hidden = !long;
     view.more.textContent = all ? "Show fewer" : "Show all (" + rows.length + ")";
-    const visible = long && !all ? rows.slice(0,limit) : others ? [...rows,others] : rows;
-    view.rows.replaceChildren(...visible.map(({name,value,color,energy,partial}) => {
+    const visible = long && !all ? rows.slice(0,limit) : rows;
+    view.rows.replaceChildren(...(others ? [...visible,others] : visible).map(({name,value,color,energy,partial}) => {
       const row = group("row",node("span",name + (partial ? "*" : "")));
       if (value === null) {
         row.append(node("b",hours ? "No history" : "Unavailable","wide"));
@@ -877,6 +891,7 @@
     return visible;
   }
 
+  const otherLoads = {name:"Other loads",color:"#90a0ae"};
   function showLive(card, view, plugs) {
     const total = reading(card.ha,card.config.total);
     const hasTotal = total !== null && total >= 0;
@@ -889,7 +904,7 @@
     view.status.replaceChildren(hasTotal ? node("b",Math.round(total) + " W","accent") :
       node("small","Whole-home meter unavailable.","warn"));
     showRows(card,view,rows,Math.max(total,sum,1),
-      hasTotal && !missing && total >= sum && {name:"Other loads",value:total-sum,color:"#90a0ae"});
+      hasTotal && !missing && total >= sum && {...otherLoads,value:total-sum});
     return hasTotal && (missing || sum > total) ? node("p",missing ? "Remainder hidden until all plugs report." :
       "Plug readings exceed the total. Check meter assignments and sampling times.","warn") : "";
   }
@@ -898,7 +913,11 @@
     const {result,end,failed} = loadUsage(card);
     view.status.replaceChildren();
     const rows = result ? plugs.map((plug,i) => ({...plug,...result[i]})) : [];
-    const visible = showRows(card,view,rows,Math.max(...rows.map(row => row.value)));
+    // Only complete readings of the same window can be subtracted.
+    const home = result?.[plugs.length], whole = home && [home,...rows].every(row => row.value !== null && !row.partial);
+    const left = key => home[key] - rows.reduce((sum,row) => sum + row[key],0);
+    const others = whole && left("energy") >= 0 && {...otherLoads,value:left("value"),energy:left("energy")};
+    const visible = showRows(card,view,rows,Math.max(...rows.map(row => row.value),others ? others.value : 0),others);
     if (!result) return failed ? node("p","Energy history unavailable. Check Recorder access.","warn") : node("small","Loading energy history…");
     const partial = visible.filter(row => row.partial).map(row => row.name + " " + duration(row.observed * 60));
     return node("small",(failed ? "Update failed · through " : "Through ") + stamp(end) +
@@ -909,7 +928,7 @@
     const rest = document.createDocumentFragment();
     const plugs = card.config.plugs.map(({name},i) => ({name,color:palette[i % palette.length]}));
     rest.append((card.pick.hours ? showUsage : showLive)(card,view,plugs));
-    if (card.config.show_insights !== false) showInsights(card,rest);
+    showInsights(card,rest);
     showCycles(card);
     if (!card.graph && card.config.show_graph !== false) void createGraph(card);
     if (typeof card.graph === "string") {

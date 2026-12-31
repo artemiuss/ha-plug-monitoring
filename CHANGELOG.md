@@ -4,9 +4,10 @@
 
 - Sort plugs by power, highest first, or by name. Other loads stays last and every plug keeps its color.
 - Choose an interval of 1 h, 24 h, 7 d or 30 d, or type 1 to 720 hours, to see average watts and kWh from the energy meters. Plugs with partial history are marked.
-- Show each plug on one line and the first six behind a **Show all** button. Set `max_plugs: 0` to always list every plug.
+- Add an optional whole-home energy meter, `total_energy`, to show Other loads for an interval.
+- Show each plug on one line and the first six above a **Show all** button. Set `max_plugs: 0` to always list every plug.
 - Keep the selected order and interval when switching dashboards. Live updates no longer interrupt typing or keyboard focus.
-- Add `sort`, `hours`, `max_plugs`, `show_insights` and `show_graph` to YAML and the editor. Existing card settings still work.
+- Add `sort`, `hours`, `max_plugs`, `show_insights` and `show_graph` to YAML and the editor. The unusual use warning appears even when the analysis is hidden. Existing card settings still work.
 - Add browser tests for sorting, intervals, meter resets, gaps and 18 plugs. Refresh the card previews.
 
 [Compare with v0.9.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.9.0...v0.10.0)

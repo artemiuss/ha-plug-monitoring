@@ -587,10 +587,12 @@ assert.equal(manifest.content_in_root,true);
         Network:[14,12,{skip:t => t >= ago(10) && t < ago(8), blank:t => t >= ago(11) && t < ago(10)}],
         Heater:[null,1200,{skip:t => t < Date.parse("2026-11-29T18:00:00Z")}],
         Pump:[300,60,{drop:Date.parse("2026-12-02T14:00:00Z")}],
-        Spare:[0,0,{skip:() => true}], Lamp:[40,40,{skip:t => t >= Date.parse("2026-12-02T16:00:00Z")}]
+        Spare:[0,0,{skip:() => true}], Home:[0,2000], Lamp:[40,40,{skip:t => t >= Date.parse("2026-12-02T16:00:00Z")}]
       };
       const states = {"sensor.home":{state:"3000",attributes:{unit_of_measurement:"W"}}};
-      window.useConfig = {total:"sensor.home",show_insights:false,plugs:Object.entries(loads).map(([name,[watts]],i) => {
+      states["sensor.home_energy"] = {state:"1",attributes:{unit_of_measurement:"kWh"}};
+      window.loads = loads;
+      window.useConfig = {total:"sensor.home",show_insights:false,plugs:Object.entries(loads).filter(([name]) => name !== "Home").map(([name,[watts]],i) => {
         states["sensor.w" + i] = {state:String(watts ?? "unavailable"),attributes:{unit_of_measurement:"W"}};
         states["sensor.k" + i] = {state:"1",attributes:{unit_of_measurement:"kWh"}};
         return {name,power:"sensor.w" + i,energy:"sensor.k" + i};
@@ -618,9 +620,17 @@ assert.equal(manifest.content_in_root,true);
         return total;
       };
       window.useRequests = [];
-      window.useStats = request => Object.fromEntries(useConfig.plugs.map(({name,energy}) =>
+      window.useStats = request => Object.fromEntries([...useConfig.plugs,{name:"Home",energy:"sensor.home_energy"}]
+        .filter(({energy}) => request.statistic_ids.includes(energy)).map(({name,energy}) =>
         [energy,meterRows(name,request.period,Date.parse(request.start_time),Date.parse(request.end_time))]).filter(([,rows]) => rows.length));
-      window.useHass = {states,callWS:async request => { useRequests.push(request); return useStats(request); }};
+      // The hourly analysis asks for several types. Count interval requests separately.
+      window.analysis = [];
+      window.answer = reply => async request => {
+        if (request.types.length > 1) { analysis.push(request); return useStats(request); }
+        useRequests.push(request);
+        return reply(request);
+      };
+      window.useHass = {states,callWS:answer(useStats)};
       window.show = (config, hass = useHass) => {
         const next = document.createElement(probe.localName);
         next.setConfig(config);
@@ -727,11 +737,10 @@ assert.equal(manifest.content_in_root,true);
     // A slow reply for another interval or configuration never replaces the shown one.
     await page.evaluate(() => {
       window.waiting = {};
-      window.heldHass = {...useHass,callWS:request => new Promise((resolve,reject) => {
-        useRequests.push(request);
-        waiting[Date.parse(request.end_time) - Date.parse(request.start_time)] = {reply:() => resolve(useStats(request)),reject};
-      })};
-      window.release = (hours, step) => waiting[(hours * 12 + 2 * step) * 300000].reply();
+      window.heldHass = {...useHass,callWS:answer(request => new Promise(resolve => {
+        waiting[Date.parse(request.end_time) - Date.parse(request.start_time)] = () => resolve(useStats(request));
+      }))};
+      window.release = (hours, step) => waiting[(hours * 12 + 2 * step) * 300000]();
       Date.now = () => newest;
       show({...useConfig,max_plugs:0},heldHass);
     });
@@ -756,7 +765,7 @@ assert.equal(manifest.content_in_root,true);
     assert.match(await main(),/Loading energy history/);
     assert.deepEqual(await pressed(),["24 h","Avg W ↓"]);
     // A failure is retried after five minutes and never clears earlier results.
-    await page.evaluate(() => { window.brokenHass = {...useHass,callWS:async request => { useRequests.push(request); throw Error("denied"); }}; });
+    await page.evaluate(() => { window.brokenHass = {...useHass,callWS:answer(() => { throw Error("denied"); })}; });
     await page.evaluate(() => { useRequests.length = 0; show({...useConfig,hours:168},brokenHass); });
     await page.getByText("Energy history unavailable").waitFor();
     await update("2026-12-02T18:34:50Z","brokenHass");
@@ -772,12 +781,11 @@ assert.equal(manifest.content_in_root,true);
       useRequests.length = 0;
       window.late = true;
       Date.now = () => newest;
-      window.lateHass = {...useHass,callWS:async request => {
-        useRequests.push(request);
+      window.lateHass = {...useHass,callWS:answer(request => {
         const stats = useStats(request);
         if (late) for (const rows of Object.values(stats)) if (rows.at(-1).end === Date.parse(request.end_time)) rows.pop();
         return stats;
-      }};
+      })};
       show({...useConfig,hours:1},lateHass);
     });
     await page.getByText("Through Dec 2, 18:20").waitFor();
@@ -874,7 +882,10 @@ assert.equal(manifest.content_in_root,true);
         }))};
       show(manyConfig,manyHass);
     });
-    assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),6);
+    // Other loads stays visible below the first six plugs.
+    const rowNames = () => page.evaluate(() => Array.from(probe.shadowRoot.querySelectorAll(".row"),row => row.firstChild.textContent));
+    assert.equal((await rowNames()).length,7);
+    assert.equal((await rowNames()).at(-1),"Other loads");
     await press("Show all (18)");
     assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),19);
     for (const mode of ["light","dark"]) {
@@ -917,25 +928,77 @@ assert.equal(manifest.content_in_root,true);
     assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),6);
     console.log("PASS 18 one-line plugs, contrast and widths from 320 px");
 
-    // Hidden sections request nothing.
+    // Other loads of an interval come from the whole-home energy meter, when there is one.
+    const withHome = (change = {}, name = "24 h") => page.evaluate(([change,name]) => {
+      useRequests.length = 0;
+      const complete = useConfig.plugs.filter(p => ["AC 2","Network 2","AC","Network"].includes(p.name));
+      show({...useConfig,total_energy:"sensor.home_energy",plugs:complete,max_plugs:2,hours:name === "24 h" ? 24 : 168,...change});
+    },[change,name]).then(() => page.getByText(name === "24 h" ? "Through Dec 2, 18:25" : "Through Dec 2, 18:00").waitFor());
+    const names = () => page.evaluate(() => Array.from(probe.shadowRoot.querySelectorAll(".row"),row => row.textContent));
+    await withHome();
+    assert.equal(await page.evaluate(() => useRequests[0].statistic_ids.at(-1)),"sensor.home_energy");
+    assert.deepEqual(await names(),["AC90021.60","AC 250012.00","Other loads57813.87"]);
+    await press("Sort by name");
+    assert.equal((await names()).at(-1),"Other loads57813.87");
+    await withHome({},"7 d");
+    assert.equal((await names()).at(-1),"Other loads57897.10");
+    // Hidden without the meter, with an incomplete plug or home meter, or when plugs exceed it.
+    await withHome({total_energy:""});
+    assert.doesNotMatch(await main(),/Other loads/);
+    await withHome({plugs:await page.evaluate(() => useConfig.plugs)});
+    assert.doesNotMatch(await main(),/Other loads/);
+    await withHome({plugs:await page.evaluate(() => useConfig.plugs.filter(p => !["Heater","Pump","Lamp"].includes(p.name)))});
+    assert.doesNotMatch(await main(),/Other loads/);
+    for (const home of [[0,1000],[0,2000,{drop:Date.parse("2026-12-02T14:00:00Z")}]]) {
+      await page.evaluate(home => { loads.Home = home; },home);
+      await withHome();
+      assert.deepEqual(await names(),["AC90021.60","AC 250012.00"]);
+    }
+    console.log("PASS other loads from the whole-home energy meter");
+
+    // An unusual increase is a warning, so it stays when the analysis is hidden.
+    await page.evaluate(() => {
+      ha.states["sensor.plug0_energy"].attributes.state_class = "total_increasing";
+      window.analysisIds = [];
+      show({...config,show_insights:false},{...ha,callWS:async request => {
+        if (request.types.length > 1) analysisIds.push(...request.statistic_ids);
+        return sample({...request,start_time:"2026-11-25T17:00:00.000Z"});
+      }});
+    });
+    for (const name of ["Now","7 d"]) {
+      await press(name);
+      await page.getByText("Unusually high use").waitFor();
+      assert.match(await main(),/Usual daily median 0.90 kWh/);
+      assert.doesNotMatch(await main(),/Top energy users|standby|No unusual|plugs with/);
+    }
+    assert.deepEqual(await page.evaluate(() => analysisIds),await page.evaluate(() => config.plugs.map(p => p.energy)));
+
+    // Hidden sections leave no trace when there is nothing to report.
     const sections = async config => {
       await page.evaluate(config => {
         window.spec = null;
-        useRequests.length = 0;
+        analysis.length = 0;
         show({...useConfig,show_insights:true,...config});
       },config);
       await page.waitForTimeout(20);
-      return [await page.evaluate(() => useRequests.length),await page.evaluate(() => !!spec),/Top energy users/.test(await main())];
+      return [await page.evaluate(() => analysis[0].statistic_ids.length),await page.evaluate(() => !!spec),/Top energy users/.test(await main()),
+        /Unusually high/.test(await main())];
     };
-    assert.deepEqual(await sections({}),[1,true,true]);
-    assert.deepEqual(await sections({show_insights:false}),[0,true,false]);
-    assert.deepEqual(await sections({show_graph:false}),[1,false,true]);
+    assert.deepEqual(await sections({}),[16,true,true,true]);
+    assert.deepEqual(await sections({show_insights:false}),[8,true,false,false]);
+    assert.deepEqual(await sections({show_graph:false}),[16,false,true,true]);
     for (const [bad,message] of [[{sort:"size"},/Sort must be/],[{hours:1.5},/from 1 to 720/],[{hours:721},/from 1 to 720/],
+        [{total_energy:"sensor.home"},/Choose a kWh sensor/],[{total_energy:"sensor.k0"},/only once/],
         [{hours:"24"},/from 1 to 720/],[{max_plugs:-1},/Plugs before Show all/]]) {
       await page.evaluate(bad => show({...useConfig,...bad}),bad);
       assert.match(await main(),message);
       assert.equal(await page.getByRole("button").count(),0);
     }
+    await page.evaluate(() => {
+      const states = {...useHass.states,"sensor.home_energy":{state:"1",attributes:{unit_of_measurement:"kWh",state_class:"measurement"}}};
+      show({...useConfig,total_energy:"sensor.home_energy"},{...useHass,states});
+    });
+    assert.match(await main(),/cumulative/);
     // The editor writes only the settings that differ from the defaults.
     await page.evaluate(() => {
       const next = probe.constructor.getConfigElement();
@@ -951,14 +1014,16 @@ assert.equal(manifest.content_in_root,true);
     await page.getByLabel("Sort by").selectOption("name");
     await page.getByLabel(/^Interval in hours/).fill("48");
     await page.getByLabel(/^Plugs before Show all/).fill("0");
-    await page.getByLabel(/^Show rankings/).check();
+    await page.getByLabel(/^Show rankings and standby/).check();
     await page.getByLabel(/^Show the daily/).uncheck();
-    assert.deepEqual(await edited(),{sort:"name",hours:48,max_plugs:0,show_graph:false});
+    await page.getByLabel(/^Whole-home energy/).selectOption("sensor.home_energy");
+    assert.deepEqual(await edited(),{total_energy:"sensor.home_energy",sort:"name",hours:48,max_plugs:0,show_graph:false});
     await page.getByLabel(/^Interval in hours/).fill("800");
     assert(await page.getByRole("button",{name:"Apply settings"}).isDisabled());
     await page.getByLabel(/^Interval in hours/).fill("");
     await page.getByLabel(/^Plugs before Show all/).fill("");
     await page.getByLabel("Sort by").selectOption("");
+    await page.getByLabel(/^Whole-home energy/).selectOption("");
     await page.getByLabel(/^Show the daily/).check();
     assert.deepEqual(await edited(),{});
     console.log("PASS section options, invalid settings and editor fields");
