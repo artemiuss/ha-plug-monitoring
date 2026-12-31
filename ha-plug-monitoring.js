@@ -36,13 +36,25 @@
     .insights h4~h4,.note{margin-top:14px}
     .insights{margin-bottom:0}
     .table{display:grid;grid-template-columns:fit-content(55%) minmax(24px,1fr) max-content;gap:6px 10px;align-items:center}
+    .table.usage{grid-template-columns:fit-content(50%) minmax(24px,1fr) max-content max-content}
     .table>div,.row{display:contents}
     .table span{overflow-wrap:anywhere}
+    .table .kwh{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
     .table .track{margin:0}
-    .table b{text-align:right}
+    .table b{grid-column:3;text-align:right}
     .table .wide{grid-column:2/-1}
+    .intervals{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:12px}
+    .intervals>div{white-space:nowrap}
+    .intervals button,.intervals input{padding:5px 6px;font-size:13px;line-height:20px}
+    .intervals button{font-weight:400;color:var(--secondary-text-color,#536e80);border-color:transparent}
+    .intervals button[aria-pressed=true]{border-color:currentColor}
+    .intervals input{display:inline-block;width:56px;margin:0;appearance:textfield}
+    .intervals input::-webkit-inner-spin-button{appearance:none}
+    .intervals input::placeholder{color:var(--secondary-text-color,#536e80);opacity:1}
+    .intervals .warn{width:100%;margin:0}
     button.sort{border:0;background:none;padding:4px 0;font-size:13px;font-weight:400;color:var(--secondary-text-color,#536e80);text-align:left}
     button.sort:first-child{grid-column:1/3}
+    button.sort+button.sort,.table small{text-align:right}
     button[aria-pressed=true]{color:var(--primary-text-color,#193549);font-weight:600}
     button.more{display:block;width:100%;margin-top:10px;padding:6px;font-size:13px}
     .cycles{margin:12px 0;padding:14px 20px}
@@ -50,6 +62,11 @@
     .cycles h3{display:inline}
     .cycles .line{margin-top:8px;font-size:14px}
     .strip{height:8px;border-radius:3px;margin:4px 0}
+    main{container-type:inline-size}
+    @container (max-width:290px){
+      .table.usage{grid-template-columns:minmax(0,1fr) 0 max-content max-content;column-gap:8px}
+      .usage .track{display:none}
+    }
     @media(max-width:520px){.pair{grid-template-columns:1fr}}
   `;
   function node(tag, text, cls) {
@@ -178,8 +195,10 @@
       this.cycles?.el?.remove();
       this.cycles = {open:this.cycles?.open ?? config.cycles_open === true};
       this.config = config;
+      this.usage = {};
       this.pick = recall(config);
       this.view?.sync();
+      this.view?.fill();
       this.render();
     }
     set hass(value) { this.ha = value; this.render(); }
@@ -206,15 +225,18 @@
   const shown = 6;
   const names = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
 
+  const intervals = [[0,"Now"],[1,"1 h"],[24,"24 h"],[168,"7 d"],[720,"30 d"]];
+  function validHours(n) { return Number.isInteger(n) && n >= 1 && n <= 720; }
+
   // A changed configuration has another key, so its defaults always apply.
   function recall(config) {
-    const defaults = {sort:config.sort || "power", all:false};
+    const defaults = {sort:config.sort || "power", hours:config.hours || 0, all:false};
     try { return {...defaults,...JSON.parse(sessionStorage.getItem(type + JSON.stringify(config)))}; }
     catch { return defaults; }
   }
 
   function createView(card) {
-    const view = {status:node("div"), error:node("p",null,"warn"), main:node("div"), rows:node("div"), rest:node("div")};
+    const view = {status:node("div"), error:node("p",null,"warn"), main:node("main"), energy:node("small","kWh"), rows:node("div"), rest:node("div")};
     const choose = change => {
       Object.assign(card.pick,change);
       try { sessionStorage.setItem(type + JSON.stringify(card.config),JSON.stringify(card.pick)); } catch {}
@@ -223,22 +245,50 @@
     };
     const sorts = {name:button("",() => choose({sort:"name"})), power:button("",() => choose({sort:"power"}))};
     for (const el of Object.values(sorts)) el.className = "sort";
+    const wrong = node("small","Enter a whole number from 1 to 720.","warn"), input = node("input");
+    Object.assign(input,{type:"number",min:1,max:720,step:1,placeholder:"1–720"});
+    input.setAttribute("aria-label","Interval in hours, 1 to 720");
+    const mark = bad => {
+      wrong.hidden = !bad;
+      input.setAttribute("aria-invalid",bad);
+    };
+    wrong.setAttribute("role","alert");
+    // Leaves the field alone unless the interval changes, so a sort keeps typed text.
+    view.fill = () => {
+      const {hours} = card.pick;
+      input.value = intervals.some(([n]) => n === hours) ? "" : hours;
+      mark(false);
+    };
+    const span = hours => { choose({hours}); view.fill(); };
+    input.oninput = () => mark(false);
+    input.onchange = () => {
+      if (!input.value && !input.validity.badInput) return view.fill();
+      if (validHours(+input.value)) span(+input.value);
+      else mark(true);
+    };
+    const presets = intervals.map(([hours,label]) => button(label,() => span(hours)));
+    const picker = group("intervals",...presets,group(null,input," h"),wrong);
+    picker.setAttribute("role","group");
+    picker.setAttribute("aria-label","Interval");
     view.more = button("",() => choose({all:!card.pick.all}));
     view.more.className = "more";
     view.sync = () => {
-      const {sort,all} = card.pick;
+      const {sort,hours,all} = card.pick;
+      presets.forEach((el,i) => el.setAttribute("aria-pressed",intervals[i][0] === hours));
       sorts.name.textContent = "Name" + (sort === "name" ? " ↑" : "");
-      sorts.power.textContent = "Power" + (sort === "power" ? " ↓" : "");
+      sorts.power.textContent = (hours ? "Avg W" : "Power") + (sort === "power" ? " ↓" : "");
       for (const [key,el] of Object.entries(sorts)) {
         el.setAttribute("aria-pressed",sort === key);
-        el.setAttribute("aria-label","Sort by " + key);
+        el.setAttribute("aria-label","Sort by " + (hours && key === "power" ? "average " : "") + key);
       }
       view.more.setAttribute("aria-expanded",all);
     };
     view.sync();
+    view.fill();
     const head = node("header"), body = node("ha-card");
     head.append(node("h2",title),view.status);
-    view.main.append(group("table",group(null,sorts.name,sorts.power),view.rows),view.more,view.rest);
+    view.table = group("table",group(null,sorts.name,sorts.power,view.energy),view.rows);
+    view.main.append(picker,view.table,view.more,view.rest);
     body.append(head,view.error,view.main);
     card.shadowRoot.append(style.cloneNode(true),body);
     return view;
@@ -292,6 +342,7 @@
       seen.add(id);
     }
     check(!c.sort || ["power","name"].includes(c.sort), "Sort must be power or name.");
+    check(!c.hours || validHours(c.hours), "Interval must be a whole number of hours from 1 to 720, or 0 for now.");
     check(c.max_plugs == null || (Number.isInteger(c.max_plugs) && c.max_plugs >= 0),
       "Plugs before Show all must be a whole number, or 0 for every plug.");
     meter(c.total, "W");
@@ -326,6 +377,7 @@
       editor.render();
     }),group("panel",node("h4","Display"),
       bind(c,"sort","Sort by",["power","name"],false,"Default (power)"),
+      bind(c,"hours","Interval in hours, 1 to 720, empty for now",null,true),
       bind(c,"max_plugs","Plugs before Show all, empty for " + shown + ", 0 for every plug",null,true)));
   }
   const hour = 3600000;
@@ -366,6 +418,22 @@
     const mad = median(previous.map(value => Math.abs(value - baseline)));
     const high = day - baseline > Math.max(0.1,baseline * 0.5,mad * 3) + 1e-9;
     return {day,week,high,baseline};
+  }
+
+  // Use over a chosen interval, from the row that ends at its start to the last row.
+  // The sum is cumulative, so a gap between two rows hides no energy. Without the
+  // first or last row, or after a decrease, only the observed part counts.
+  function average(rows, end, hours, step) {
+    const sums = hourly(rows,end,hours * hour / step + 1,step).map(row => row?.sum);
+    let from = -1, to = -1;
+    sums.forEach((sum,i) => {
+      if (!Number.isFinite(sum)) return;
+      if (from < 0 || sum < sums[to]) from = i;
+      to = i;
+    });
+    if (from === to) return {value:null};
+    const energy = sums[to] - sums[from], observed = (to - from) * step / hour;
+    return {value:1000 * energy / observed, energy, observed, partial:observed < hours};
   }
 
   function standby(rows, end) {
@@ -432,8 +500,13 @@
     card.render();
   }
 
+  function stamp(time) {
+    return new Date(time).toLocaleString("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  }
+
+  function amount(value) { return value > 0 && value < 0.01 ? "<0.01" : value.toFixed(2); }
   function kwh(value) {
-    return value > 0 && value < 0.01 ? "<0.01 kWh" : value.toFixed(2) + " kWh";
+    return amount(value) + " kWh";
   }
 
   function coverage(section, rows, count, history) {
@@ -470,8 +543,7 @@
         "Loading plug statistics…","note"));
       return;
     }
-    const when = new Date(end).toLocaleString("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
-    body.append(group("line heading",node("h3","Top energy users"),node("small","Through " + when)),
+    body.append(group("line heading",node("h3","Top energy users"),node("small","Through " + stamp(end))),
       group("ranks",ranking(rows,"day","Last 24 hours"),ranking(rows,"week","Last 7 days")));
     const panel = group("panel insights",node("h4","Unusually high use · 24 h"));
     const comparable = rows.filter(r => r.high !== null);
@@ -701,6 +773,20 @@
     if (state.loading && !state.rows) state.status.textContent = "Loading 24 hours…";
   }
 
+  // One cached window per interval. A reply is stored under the interval it was
+  // requested for, so switching quickly cannot show another interval's numbers.
+  function loadUsage(card) {
+    const {pick,config} = card, {hours} = pick, fine = hours <= 24, step = fine ? slot : hour;
+    const state = card.usage[hours] ??= {step, grace:fine ? 60000 : 5 * 60000, ids:config.plugs.map(p => p.energy),
+      // One more row for the start of the interval and one in case Recorder lags.
+      count:hours * hour / step + 2, query:{period:fine ? "5minute" : "hour",types:["sum"],units:{energy:"kWh"}}};
+    void follow(card,state,() => card.usage[card.pick.hours] === state && card.isConnected,() => {
+      state.result = state.rows?.map(rows => average(rows,state.end,hours,step));
+      if (card.usage[card.pick.hours] === state) card.render();
+    });
+    return state;
+  }
+
   // Stays connected between renders, so live updates cannot close it or steal focus.
   function showCycles(card) {
     const state = card.cycles;
@@ -747,24 +833,35 @@
     card.render();
   }
   function showRows(card, view, rows, scale, others) {
-    const {sort,all} = card.pick, limit = card.config.max_plugs ?? shown;
+    const {sort,hours,all} = card.pick, limit = card.config.max_plugs ?? shown;
     rows.sort((a,b) => sort === "name" ? names.compare(a.name,b.name) : (b.value ?? -1) - (a.value ?? -1));
     const long = limit > 0 && rows.length > limit;
+    view.table.hidden = !rows.length;
+    view.table.classList.toggle("usage",hours > 0);
+    view.energy.hidden = !hours;
     view.more.hidden = !long;
     view.more.textContent = all ? "Show fewer" : "Show all (" + rows.length + ")";
     const visible = long && !all ? rows.slice(0,limit) : others ? [...rows,others] : rows;
-    view.rows.replaceChildren(...visible.map(({name,value,color}) => value === null ?
-      group("row",node("span",name),node("b","Unavailable","wide")) :
-      group("row",node("span",name),bar(100 * value / scale,color),node("b",Math.round(value) + " W"))));
+    view.rows.replaceChildren(...visible.map(({name,value,color,energy,partial}) => {
+      const row = group("row",node("span",name + (partial ? "*" : "")));
+      if (value === null) {
+        row.append(node("b",hours ? "No history" : "Unavailable","wide"));
+        return row;
+      }
+      const watts = hours && value > 0 && value < 10 ? value.toFixed(1) : Math.round(value);
+      row.append(bar(value ? 100 * value / scale : 0,color),node("b",watts + (hours ? "" : " W")));
+      if (hours) row.append(node("span",amount(energy),"kwh"));
+      return row;
+    }));
+    return visible;
   }
 
-  function display(card, view) {
-    const c = card.config, h = card.ha, rest = document.createDocumentFragment();
-    const total = reading(h,c.total);
+  function showLive(card, view, plugs) {
+    const total = reading(card.ha,card.config.total);
     const hasTotal = total !== null && total >= 0;
-    const rows = c.plugs.map((plug,i) => {
-      const value = reading(h,plug.power);
-      return {name:plug.name, value:value < 0 ? null : value, color:palette[i % palette.length]};
+    const rows = plugs.map((plug,i) => {
+      const value = reading(card.ha,card.config.plugs[i].power);
+      return {...plug, value:value < 0 ? null : value};
     });
     const missing = rows.some(row => row.value === null);
     const sum = rows.reduce((all,row) => all + row.value,0);
@@ -772,15 +869,32 @@
       node("small","Whole-home meter unavailable.","warn"));
     showRows(card,view,rows,Math.max(total,sum,1),
       hasTotal && !missing && total >= sum && {name:"Other loads",value:total-sum,color:"#90a0ae"});
-    if (hasTotal && (missing || sum > total)) rest.append(node("p",missing ? "Remainder hidden until all plugs report." :
-      "Plug readings exceed the total. Check meter assignments and sampling times.","warn"));
+    return hasTotal && (missing || sum > total) ? node("p",missing ? "Remainder hidden until all plugs report." :
+      "Plug readings exceed the total. Check meter assignments and sampling times.","warn") : "";
+  }
+
+  function showUsage(card, view, plugs) {
+    const {result,end,failed} = loadUsage(card);
+    view.status.replaceChildren();
+    const rows = result ? plugs.map((plug,i) => ({...plug,...result[i]})) : [];
+    const visible = showRows(card,view,rows,Math.max(...rows.map(row => row.value)));
+    if (!result) return failed ? node("p","Energy history unavailable. Check Recorder access.","warn") : node("small","Loading energy history…");
+    const partial = visible.filter(row => row.partial).map(row => row.name + " " + duration(row.observed * 60));
+    return node("small",(failed ? "Update failed · through " : "Through ") + stamp(end) +
+      (partial.length ? " · * partial history: " + partial.join(", ") : ""),"note");
+  }
+
+  function display(card, view) {
+    const rest = document.createDocumentFragment();
+    const plugs = card.config.plugs.map(({name},i) => ({name,color:palette[i % palette.length]}));
+    rest.append((card.pick.hours ? showUsage : showLive)(card,view,plugs));
     showInsights(card,rest);
     showCycles(card);
     if (!card.graph) void createGraph(card);
     if (typeof card.graph === "string") {
       rest.append(node("p",card.graph === "loading" ? "Loading history…" : "History unavailable."));
     } else {
-      card.graph.hass = h;
+      card.graph.hass = card.ha;
       // Keep the graph connected when a power reading changes.
       if (card.graph.parentNode !== card.shadowRoot) card.shadowRoot.append(card.graph);
     }
