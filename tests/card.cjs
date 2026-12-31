@@ -796,6 +796,20 @@ assert.equal(manifest.content_in_root,true);
     await update("2026-12-02T18:30:30Z","lateHass");
     await page.getByText("Through Dec 2, 18:25").waitFor();
     assert.equal(await asked(),2);
+    // Still missing on the second read: keep the complete previous period.
+    await page.evaluate(() => {
+      useRequests.length = 0;
+      late = true;
+      Date.now = () => newest;
+      show({...useConfig,hours:1,max_plugs:0},lateHass);
+    });
+    await page.getByText("Through Dec 2, 18:20").waitFor();
+    const complete = await list();
+    await update("2026-12-02T18:30:30Z","lateHass");
+    await page.waitForTimeout(20);
+    assert.equal(await asked(),2);
+    await page.getByText("Through Dec 2, 18:20").waitFor();
+    assert.deepEqual(await list(),complete);
     console.log("PASS interval stale replies, retries and Recorder lag");
 
     // Live updates arrive between keystrokes. Focus and half-typed text stay.

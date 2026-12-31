@@ -373,7 +373,10 @@
       check(!stateClass || ["total","total_increasing"].includes(stateClass), "Choose cumulative kWh sensors.");
     }
     meter(c.total, "W");
-    if (c.total_energy) energyMeter(c.total_energy);
+    if (c.total_energy) {
+      check(units(hass,c.total_energy) === "kWh","Choose a kWh sensor for whole-home energy, or leave it empty.");
+      energyMeter(c.total_energy);
+    }
     check(Array.isArray(c.plugs) && c.plugs.length, "Add a plug or detect compatible sensors.");
     for (const plug of c.plugs) {
       check(typeof plug?.name === "string" && plug.name.trim(), "Enter a label for every plug.");
@@ -787,10 +790,10 @@
       state.end = end;
       state.failed = false;
       // Recorder can lag behind. Show the previous period and read once more.
-      if (state.retried !== end && !state.rows.some(rows => rows.some(row => row.start === end - step))) {
-        state.retried = end;
+      if (!state.rows.some(rows => rows.some(row => row.start === end - step))) {
         state.end = end - step;
-        state.retryAt = now + 30000;
+        if (state.retried !== end) state.retryAt = now + 30000;
+        state.retried = end;
       }
     } catch {
       state.failed = true;
@@ -811,7 +814,7 @@
   // requested for, so switching quickly cannot show another interval's numbers.
   function loadUsage(card) {
     const {pick,config} = card, {hours} = pick, fine = hours <= 24, step = fine ? slot : hour;
-    const state = card.usage[hours] ??= {step, grace:fine ? 60000 : 5 * 60000, 
+    const state = card.usage[hours] ??= {step, grace:fine ? 60000 : 5 * 60000,
       ids:[...config.plugs.map(p => p.energy),...(config.total_energy ? [config.total_energy] : [])],
       // One more row for the start of the interval and one in case Recorder lags.
       count:hours * hour / step + 2, query:{period:fine ? "5minute" : "hour",types:["sum"],units:{energy:"kWh"}}};
@@ -915,8 +918,9 @@
     const rows = result ? plugs.map((plug,i) => ({...plug,...result[i]})) : [];
     // Only complete readings of the same window can be subtracted.
     const home = result?.[plugs.length], whole = home && [home,...rows].every(row => row.value !== null && !row.partial);
-    const left = key => home[key] - rows.reduce((sum,row) => sum + row[key],0);
-    const others = whole && left("energy") >= 0 && {...otherLoads,value:left("value"),energy:left("energy")};
+    const left = key => Math.max(0,home[key] - rows.reduce((sum,row) => sum + row[key],0));
+    // Allow for rounding when the plugs add up to the whole home.
+    const others = whole && rows.reduce((sum,row) => sum + row.energy,0) <= home.energy + 1e-6 && {...otherLoads,value:left("value"),energy:left("energy")};
     const visible = showRows(card,view,rows,Math.max(...rows.map(row => row.value),others ? others.value : 0),others);
     if (!result) return failed ? node("p","Energy history unavailable. Check Recorder access.","warn") : node("small","Loading energy history…");
     const partial = visible.filter(row => row.partial).map(row => row.name + " " + duration(row.observed * 60));
