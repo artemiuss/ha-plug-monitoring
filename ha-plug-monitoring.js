@@ -7,10 +7,10 @@
     :host{display:block;color:var(--primary-text-color,#193549);font:15px/1.45 var(--primary-font-family,system-ui)}
     *{box-sizing:border-box;min-width:0}
     ha-card{display:block;background:var(--ha-card-background,var(--card-background-color,#fff));border-radius:var(--ha-card-border-radius,18px);padding:20px}
+    [hidden]{display:none!important}
     header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}
     h2{font-size:19px;margin:0;font-weight:600;letter-spacing:-.02em}
-    header{margin-bottom:18px;flex-wrap:wrap}
-    strong{display:block;font-size:30px;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+    header{margin-bottom:12px;flex-wrap:wrap}
     small,label{display:block;color:var(--secondary-text-color,#536e80);font-size:13px}
     .accent,button{color:var(--primary-color,#087b79)}
     .line{margin-top:14px;overflow-wrap:anywhere}
@@ -35,12 +35,22 @@
     .ranking small,.insights small{margin-top:3px}
     .insights h4~h4,.note{margin-top:14px}
     .insights{margin-bottom:0}
+    .table{display:grid;grid-template-columns:fit-content(55%) minmax(24px,1fr) max-content;gap:6px 10px;align-items:center}
+    .table>div,.row{display:contents}
+    .table span{overflow-wrap:anywhere}
+    .table .track{margin:0}
+    .table b{text-align:right}
+    .table .wide{grid-column:2/-1}
+    button.sort{border:0;background:none;padding:4px 0;font-size:13px;font-weight:400;color:var(--secondary-text-color,#536e80);text-align:left}
+    button.sort:first-child{grid-column:1/3}
+    button[aria-pressed=true]{color:var(--primary-text-color,#193549);font-weight:600}
+    button.more{display:block;width:100%;margin-top:10px;padding:6px;font-size:13px}
     .cycles{margin:12px 0;padding:14px 20px}
     .cycles details,.cycles details:not([open]) summary{margin:0}
     .cycles h3{display:inline}
     .cycles .line{margin-top:8px;font-size:14px}
     .strip{height:8px;border-radius:3px;margin:4px 0}
-    @media(max-width:520px){.pair{grid-template-columns:1fr}strong{font-size:25px}}
+    @media(max-width:520px){.pair{grid-template-columns:1fr}}
   `;
   function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -75,12 +85,12 @@
     return Object.keys(hass.states).filter(id => domains.includes(id.split(".")[0]) &&
       (!unit || units(hass, id) === unit)).sort();
   }
-  function field(label, value, choices, edit, numeric = false) {
+  function field(label, value, choices, edit, numeric = false, empty = "Choose…") {
     const el = node("label", label);
     const input = node(choices ? "select" : "input");
     input.setAttribute("aria-label", label);
     if (choices) {
-      input.add(new Option("Choose…", ""));
+      input.add(new Option(empty, ""));
       if (value && !choices.includes(value)) input.add(new Option(value + " (check)", value));
       for (const id of choices) input.add(new Option(id, id));
     } else if (numeric) {
@@ -132,11 +142,12 @@
           return false;
         }
       };
-      const bind = (obj, key, label, choices, numeric) => field(label, obj[key], choices, value => {
-        obj[key] = value;
+      const bind = (obj, key, label, choices, numeric, empty) => field(label, obj[key], choices, value => {
+        if (value === "" || value === null) delete obj[key];
+        else obj[key] = value;
         message.textContent = "Apply these changes before saving.";
         this.validate();
-      }, numeric);
+      }, numeric, empty);
       const detect = button("Detect sensors", () => {
         this.draft = {...this.draft, ...discover(this.ha)};
         this.render();
@@ -167,29 +178,70 @@
       this.cycles?.el?.remove();
       this.cycles = {open:this.cycles?.open ?? config.cycles_open === true};
       this.config = config;
+      this.pick = recall(config);
+      this.view?.sync();
       this.render();
     }
     set hass(value) { this.ha = value; this.render(); }
+    // The shell and its controls stay connected, so live updates cannot steal focus.
     render() {
       if (!this.config || !this.ha || !this.isConnected) return;
-      const body = node("ha-card");
-      const head = node("header");
-      head.append(node("h2", title));
-      body.append(head);
+      const view = this.view ??= createView(this);
+      let error = "";
       try {
         validate(this.ha, this.config);
-        display(this, body, head);
+        display(this, view);
       } catch (err) {
-        body.append(node("div", err.message, "warn"));
-      }
-      if (body.querySelector(".warn") && !body.querySelector(".track")) {
+        error = err.message;
+        view.status.replaceChildren();
         this.graph?.remove?.();
         this.cycles.el?.remove();
       }
-      const previous = this.shadowRoot.querySelector("ha-card:not(.cycles)");
-      if (previous) previous.replaceWith(body);
-      else this.shadowRoot.prepend(style.cloneNode(true), body);
+      view.error.textContent = error;
+      view.error.hidden = !error;
+      view.main.hidden = !!error;
     }
+  }
+
+  const shown = 6;
+  const names = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+
+  // A changed configuration has another key, so its defaults always apply.
+  function recall(config) {
+    const defaults = {sort:config.sort || "power", all:false};
+    try { return {...defaults,...JSON.parse(sessionStorage.getItem(type + JSON.stringify(config)))}; }
+    catch { return defaults; }
+  }
+
+  function createView(card) {
+    const view = {status:node("div"), error:node("p",null,"warn"), main:node("div"), rows:node("div"), rest:node("div")};
+    const choose = change => {
+      Object.assign(card.pick,change);
+      try { sessionStorage.setItem(type + JSON.stringify(card.config),JSON.stringify(card.pick)); } catch {}
+      view.sync();
+      card.render();
+    };
+    const sorts = {name:button("",() => choose({sort:"name"})), power:button("",() => choose({sort:"power"}))};
+    for (const el of Object.values(sorts)) el.className = "sort";
+    view.more = button("",() => choose({all:!card.pick.all}));
+    view.more.className = "more";
+    view.sync = () => {
+      const {sort,all} = card.pick;
+      sorts.name.textContent = "Name" + (sort === "name" ? " ↑" : "");
+      sorts.power.textContent = "Power" + (sort === "power" ? " ↓" : "");
+      for (const [key,el] of Object.entries(sorts)) {
+        el.setAttribute("aria-pressed",sort === key);
+        el.setAttribute("aria-label","Sort by " + key);
+      }
+      view.more.setAttribute("aria-expanded",all);
+    };
+    view.sync();
+    const head = node("header"), body = node("ha-card");
+    head.append(node("h2",title),view.status);
+    view.main.append(group("table",group(null,sorts.name,sorts.power),view.rows),view.more,view.rest);
+    body.append(head,view.error,view.main);
+    card.shadowRoot.append(style.cloneNode(true),body);
+    return view;
   }
 
   const palette = ["#217db6","#12998b","#e2a02f","#9771ce","#e57959"];
@@ -239,6 +291,9 @@
       check(!seen.has(id), "Each meter can appear only once.");
       seen.add(id);
     }
+    check(!c.sort || ["power","name"].includes(c.sort), "Sort must be power or name.");
+    check(c.max_plugs == null || (Number.isInteger(c.max_plugs) && c.max_plugs >= 0),
+      "Plugs before Show all must be a whole number, or 0 for every plug.");
     meter(c.total, "W");
     check(Array.isArray(c.plugs) && c.plugs.length, "Add a plug or detect compatible sensors.");
     for (const plug of c.plugs) {
@@ -269,7 +324,9 @@
     root.append(button("Add plug", () => {
       c.plugs.push({name:"",power:"",energy:""});
       editor.render();
-    }));
+    }),group("panel",node("h4","Display"),
+      bind(c,"sort","Sort by",["power","name"],false,"Default (power)"),
+      bind(c,"max_plugs","Plugs before Show all, empty for " + shown + ", 0 for every plug",null,true)));
   }
   const hour = 3600000;
   function median(values) {
@@ -689,37 +746,45 @@
     }
     card.render();
   }
-  function display(card, body, head) {
-    const c = card.config, h = card.ha;
+  function showRows(card, view, rows, scale, others) {
+    const {sort,all} = card.pick, limit = card.config.max_plugs ?? shown;
+    rows.sort((a,b) => sort === "name" ? names.compare(a.name,b.name) : (b.value ?? -1) - (a.value ?? -1));
+    const long = limit > 0 && rows.length > limit;
+    view.more.hidden = !long;
+    view.more.textContent = all ? "Show fewer" : "Show all (" + rows.length + ")";
+    const visible = long && !all ? rows.slice(0,limit) : others ? [...rows,others] : rows;
+    view.rows.replaceChildren(...visible.map(({name,value,color}) => value === null ?
+      group("row",node("span",name),node("b","Unavailable","wide")) :
+      group("row",node("span",name),bar(100 * value / scale,color),node("b",Math.round(value) + " W"))));
+  }
+
+  function display(card, view) {
+    const c = card.config, h = card.ha, rest = document.createDocumentFragment();
     const total = reading(h,c.total);
     const hasTotal = total !== null && total >= 0;
-    if (hasTotal) head.append(node("b",Math.round(total) + " W","accent"));
-    else body.append(node("small","Whole-home meter unavailable.","warn"));
-    let sum = 0, missing = false;
     const rows = c.plugs.map((plug,i) => {
       const value = reading(h,plug.power);
-      if (value === null || value < 0) missing = true;
-      else sum += value;
-      return {name:plug.name, value, color:palette[i % palette.length]};
+      return {name:plug.name, value:value < 0 ? null : value, color:palette[i % palette.length]};
     });
-    if (hasTotal && !missing && total >= sum) rows.push({name:"Other loads",value:total-sum,color:"#90a0ae"});
-    for (const {name,value,color} of rows) {
-      const valid = value !== null && value >= 0;
-      body.append(group("line",node("span",name),node("b",valid ? Math.round(value) + " W" : "Unavailable")));
-      if (valid) body.append(bar(100 * value / Math.max(total,sum,1),color));
-    }
-    if (hasTotal && (missing || sum > total)) body.append(node("p",missing ? "Remainder hidden until all plugs report." :
+    const missing = rows.some(row => row.value === null);
+    const sum = rows.reduce((all,row) => all + row.value,0);
+    view.status.replaceChildren(hasTotal ? node("b",Math.round(total) + " W","accent") :
+      node("small","Whole-home meter unavailable.","warn"));
+    showRows(card,view,rows,Math.max(total,sum,1),
+      hasTotal && !missing && total >= sum && {name:"Other loads",value:total-sum,color:"#90a0ae"});
+    if (hasTotal && (missing || sum > total)) rest.append(node("p",missing ? "Remainder hidden until all plugs report." :
       "Plug readings exceed the total. Check meter assignments and sampling times.","warn"));
-    showInsights(card,body);
+    showInsights(card,rest);
     showCycles(card);
     if (!card.graph) void createGraph(card);
     if (typeof card.graph === "string") {
-      body.append(node("p",card.graph === "loading" ? "Loading history…" : "History unavailable."));
+      rest.append(node("p",card.graph === "loading" ? "Loading history…" : "History unavailable."));
     } else {
       card.graph.hass = h;
       // Keep the graph connected when a power reading changes.
       if (card.graph.parentNode !== card.shadowRoot) card.shadowRoot.append(card.graph);
     }
+    view.rest.replaceChildren(rest);
   }
 
   if (!customElements.get(type)) {
