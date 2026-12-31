@@ -23,6 +23,9 @@
     .toggle{display:flex;align-items:center;gap:8px;margin:8px 0}
     .toggle input{width:18px;height:18px;margin:0}
     button{cursor:pointer;font-weight:600}
+    button,summary{position:relative}
+    button::after,summary::after{content:"";position:absolute;inset:-7px 0}
+    summary::after{inset:-10px 0}
     button:disabled{opacity:.5;cursor:default}
     button.primary{background:var(--primary-color,#006b65);color:var(--text-primary-color,#fff);border-color:transparent}
     .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -54,7 +57,7 @@
     .intervals input::-webkit-inner-spin-button{appearance:none}
     .intervals input::placeholder{color:var(--secondary-text-color,#536e80);opacity:1}
     .intervals .warn{width:100%;margin:0}
-    button.sort{border:0;background:none;padding:4px 0;font-size:13px;font-weight:400;color:var(--secondary-text-color,#536e80);text-align:left}
+    button.sort{border:0;background:none;padding:4px 0;font-size:13px;font-weight:600;color:var(--secondary-text-color,#536e80);text-align:left}
     button.sort:first-child{grid-column:1/3}
     button.sort+button.sort,.table small{text-align:right}
     button[aria-pressed=true]{color:var(--primary-text-color,#193549);font-weight:600}
@@ -248,18 +251,20 @@
   const intervals = [[0,"Now"],[1,"1 h"],[24,"24 h"],[168,"7 d"],[720,"30 d"]];
   function validHours(n) { return Number.isInteger(n) && n >= 1 && n <= 720; }
 
+  // Only the interval is remembered, so the list always opens in its default order.
   // A changed configuration has another key, so its defaults always apply.
   function recall(config) {
-    const defaults = {sort:config.sort || "power", hours:config.hours || 0, all:false};
-    try { return {...defaults,...JSON.parse(sessionStorage.getItem(type + JSON.stringify(config)))}; }
-    catch { return defaults; }
+    const pick = {sort:config.sort || "power", hours:config.hours || 0, all:false};
+    try { pick.hours = JSON.parse(sessionStorage.getItem(type + JSON.stringify(config)))?.hours ?? pick.hours; }
+    catch {}
+    return pick;
   }
 
   function createView(card) {
     const view = {status:node("div"), error:node("p",null,"warn"), main:node("div",null,"main"), energy:node("small","kWh"), rows:node("div"), rest:node("div")};
     const choose = change => {
       Object.assign(card.pick,change);
-      try { sessionStorage.setItem(type + JSON.stringify(card.config),JSON.stringify(card.pick)); } catch {}
+      try { sessionStorage.setItem(type + JSON.stringify(card.config),JSON.stringify({hours:card.pick.hours})); } catch {}
       view.sync();
       card.render();
     };
@@ -297,8 +302,8 @@
     view.sync = () => {
       const {sort,hours,all} = card.pick;
       presets.forEach((el,i) => el.setAttribute("aria-pressed",intervals[i][0] === hours));
-      sorts.name.textContent = "Name" + (sort === "name" ? " ↑" : "");
-      sorts.power.textContent = (hours ? "Avg W" : "Power") + (sort === "power" ? " ↓" : "");
+      sorts.name.textContent = "Name" + (sort === "name" ? " ↑" : " ↕");
+      sorts.power.textContent = (hours ? "Avg W" : "Power") + (sort === "power" ? " ↓" : " ↕");
       for (const [key,el] of Object.entries(sorts)) {
         el.setAttribute("aria-pressed",sort === key);
         el.setAttribute("aria-label","Sort by " + (hours && key === "power" ? "average " : "") + key);
@@ -873,14 +878,20 @@
   function showRows(card, view, rows, scale, others) {
     const {sort,hours,all} = card.pick, limit = card.config.max_plugs ?? shown;
     rows.sort((a,b) => sort === "name" ? names.compare(a.name,b.name) : (b.value ?? -1) - (a.value ?? -1));
-    const long = limit > 0 && rows.length > limit;
+    // A short list by name would hide the largest loads, so only the power order folds.
+    const long = sort === "power" && limit > 0 && rows.length > limit;
     view.table.hidden = !rows.length;
     view.table.classList.toggle("usage",hours > 0);
     view.energy.hidden = !hours;
     view.more.hidden = !long;
     view.more.textContent = all ? "Show fewer" : "Show all (" + rows.length + ")";
-    const visible = long && !all ? rows.slice(0,limit) : rows;
-    view.rows.replaceChildren(...(others ? [...visible,others] : visible).map(({name,value,color,energy,partial}) => {
+    const visible = long && !all ? rows.slice(0,limit) : rows, listed = [...visible];
+    // Other loads takes its place by size, but it is not a plug name.
+    if (others) {
+      const place = sort === "power" ? visible.findIndex(row => (row.value ?? -1) < others.value) : -1;
+      listed.splice(place < 0 ? listed.length : place,0,others);
+    }
+    view.rows.replaceChildren(...listed.map(({name,value,color,energy,partial}) => {
       const row = group("row",node("span",name + (partial ? "*" : "")));
       if (value === null) {
         row.append(node("b",hours ? "No history" : "Unavailable","wide"));
@@ -891,7 +902,6 @@
       if (hours) row.append(node("span",amount(energy),"kwh"));
       return row;
     }));
-    return visible;
   }
 
   const otherLoads = {name:"Other loads",color:"#90a0ae"};
@@ -921,9 +931,9 @@
     const left = key => Math.max(0,home[key] - rows.reduce((sum,row) => sum + row[key],0));
     // Allow for rounding when the plugs add up to the whole home.
     const others = whole && rows.reduce((sum,row) => sum + row.energy,0) <= home.energy + 1e-6 && {...otherLoads,value:left("value"),energy:left("energy")};
-    const visible = showRows(card,view,rows,Math.max(...rows.map(row => row.value),others ? others.value : 0),others);
+    showRows(card,view,rows,Math.max(...rows.map(row => row.value),others ? others.value : 0),others);
     if (!result) return failed ? node("p","Energy history unavailable. Check Recorder access.","warn") : node("small","Loading energy history…");
-    const partial = visible.filter(row => row.partial).map(row => row.name + " " + duration(row.observed * 60));
+    const partial = rows.filter(row => row.partial).map(row => row.name + " " + duration(row.observed * 60));
     return node("small",(failed ? "Update failed · through " : "Through ") + stamp(end) +
       (partial.length ? " · * partial history: " + partial.join(", ") : ""),"note");
   }

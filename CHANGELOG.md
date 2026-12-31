@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.10.1
+
+- Rank **Other loads** by size when sorting by power. It was always last, even as one of the largest loads.
+- Mark both column headers with arrows, so it is clear that they sort the list.
+- Show every plug when sorting by name. A short list by name could hide the largest loads.
+- Open in the configured order after a reload or tab change. Only the interval is remembered.
+- List plugs with partial history even while the list is folded.
+- Enlarge the touch areas of buttons without changing their look.
+
+[Compare with v0.10.0](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.10.0...v0.10.1)
+
 ## v0.10.0
 
 - Sort plugs by power, highest first, or by name. Other loads stays last and every plug keeps its color.

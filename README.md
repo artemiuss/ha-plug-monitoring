@@ -41,9 +41,9 @@ The dashboard card includes the analysis below. It needs no third-party chart de
 
 ![Average watts and energy over seven days with sample data](docs/interval.png)
 
-- **Sort.** Plugs are listed by power, highest first. Select **Name** or **Power** above the list to change the order. **Other loads** comes last, and plugs without a reading follow the others when sorting by power. Each plug keeps its color in every order.
+- **Sort.** Plugs are listed by power, highest first. Select **Name** or **Power** above the list to change the order. An arrow marks the order in use. By power **Other loads** takes its place by size, by name it comes last. Plugs without a reading follow the others when sorting by power. Each plug keeps its color in every order.
 - **Interval.** **Now** shows live watts. Select 1 h, 24 h, 7 d or 30 d, or type 1 to 720 hours, to see each plug's average watts and kWh. The list is then sorted by the average.
-- **Long lists.** The first six plugs are shown. **Show all** lists the rest. Set `max_plugs: 0` to always show every plug.
+- **Long lists.** By power, the first six plugs are shown. By name, all of them are. **Show all** lists the rest. Set `max_plugs: 0` to always show every plug.
 
 The kWh value is the difference between two Recorder sums of the energy meter, so without a mark it matches a Home Assistant statistics graph for the same period. It allows for meter resets. Average watts are that energy divided by the hours. Up to 24 hours the card reads 5-minute statistics, above that hourly ones. The time below the list is the end of the last finished period.
 
@@ -51,7 +51,7 @@ A plug marked **\*** has no reading at the start or end of the interval, for exa
 
 To see **Other loads** in an interval, set `total_energy` to a cumulative whole-home meter in kWh. The whole-home power sensor is not used for this because averaged watts and metered energy are different sources. The row is hidden if a plug or the whole-home meter has partial or no history, or if the plugs add up to more than the whole home.
 
-The browser tab remembers the selected order and interval when you switch dashboards or reload. A new tab, or a change to the card settings, starts from the configured defaults. All of these settings are optional and are also in the editor:
+The browser tab remembers the selected interval when you switch dashboards or reload. The order always starts from the configured one. A new tab, or a change to the card settings, starts from the configured defaults. All of these settings are optional and are also in the editor:
 
 ```yaml
 type: custom:ha-plug-monitoring

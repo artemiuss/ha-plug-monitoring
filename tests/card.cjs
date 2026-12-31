@@ -661,16 +661,21 @@ assert.equal(manifest.content_in_root,true);
     await press("Sort by name");
     assert.deepEqual(await list(),["AC 1500 W","AC 2 100 W","Heater Unavailable","Lamp 40 W","Network 14 W","Network 2 12 W","Pump 300 W","Spare 0 W"]);
     assert.deepEqual(await pressed(),["Now","Name ↑"]);
-    // Other loads stays last, even when it draws the most or sorts before other names.
+    // By name Other loads stays last. By power it takes its place by size.
     await page.evaluate(() => {
       window.fullHass = {...useHass,states:{...useHass.states,"sensor.w4":{state:"20",attributes:{unit_of_measurement:"W"}}}};
       probe.hass = fullHass;
     });
     assert.equal((await list()).at(-1),"Other loads 1014 W");
     await press("Sort by power");
-    assert.equal((await list()).at(-1),"Other loads 1014 W");
+    assert.deepEqual((await list()).slice(0,3),["AC 1500 W","Other loads 1014 W","Pump 300 W"]);
+    const watts = (await list()).map(row => parseInt(row.match(/(\d+) W$/)[1],10));
+    assert.deepEqual(watts,[...watts].sort((a,b) => b - a));
     await page.evaluate(() => show({...useConfig,sort:"name",max_plugs:3}));
-    assert.deepEqual(await list(),["AC 1500 W","AC 2 100 W","Heater Unavailable"]);
+    // A short list by name would hide the largest loads.
+    assert.equal((await list()).length,8);
+    await press("Sort by power");
+    assert.deepEqual(await list(),["AC 1500 W","Pump 300 W","AC 2 100 W"]);
     assert.equal(await asked(),0);
 
     // An interval reads the energy meters only. 5-minute rows up to 24 hours.
@@ -828,6 +833,9 @@ assert.equal(manifest.content_in_root,true);
     await page.keyboard.press("Enter");
     await page.getByText("Through Dec 2, 18:00").waitFor();
     assert.deepEqual(await pressed(),["7 d","Avg W ↓"]);
+    // The folded list still names hidden plugs with partial history.
+    assert.equal((await list()).length,2);
+    assert.match(await main(),/Lamp 166 h/);
     assert.equal(await hours.inputValue(),"");
     await hours.pressSequentially("6");
     await page.keyboard.press("Enter");
@@ -854,6 +862,8 @@ assert.equal(manifest.content_in_root,true);
     await page.keyboard.press("Space");
     await update();
     assert.equal(await focused(),"Sort by name");
+    assert.equal((await list()).length,8);
+    await press("Sort by average power");
     assert.equal((await list()).length,2);
     const more = page.getByRole("button",{name:/^Show/});
     await more.focus();
@@ -863,11 +873,13 @@ assert.equal(manifest.content_in_root,true);
     assert.equal(await more.getAttribute("aria-expanded"),"true");
     assert.equal((await list()).length,8);
 
-    // Switching dashboard tabs builds a new card. A changed configuration starts from its own defaults.
+    // Switching dashboard tabs builds a new card. It keeps the interval, but opens in the default order.
+    await press("Sort by name");
+    // A changed configuration starts from its own defaults.
     await page.evaluate(() => show({...useConfig,max_plugs:2}));
-    assert.deepEqual(await pressed(),["Name ↑"]);
+    assert.deepEqual(await pressed(),["Avg W ↓"]);
     assert.equal(await hours.inputValue(),"6");
-    assert.equal((await list()).length,8);
+    assert.equal((await list()).length,2);
     await page.evaluate(() => show({...useConfig,max_plugs:2,hours:24}));
     assert.deepEqual(await pressed(),["24 h","Avg W ↓"]);
     await page.evaluate(() => show({...useConfig,max_plugs:2,hours:0,sort:"name"}));
@@ -881,8 +893,12 @@ assert.equal(manifest.content_in_root,true);
     await press("1 h");
     await page.getByText("Through Dec 2, 18:25").waitFor();
     await page.evaluate(() => Object.defineProperty(window,"sessionStorage",storage));
-    console.log("PASS typed intervals, keyboard use, live updates and remembered selection");
+    console.log("PASS typed intervals, keyboard use, live updates and remembered interval");
 
+    // A finger needs about 40 px, whatever the visible size.
+    const small = await page.evaluate(() => [...probe.shadowRoot.querySelectorAll("button,summary")].filter(item => item.checkVisibility() && !item.closest(".day"))
+      .map(item => [item.textContent,item.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(item,"::after").top)]).filter(([,height]) => height < 40));
+    assert.deepEqual(small,[]);
     // 18 plugs on one line each, without overflow, in readable colors.
     await page.evaluate(() => {
       window.manyConfig = {...cycleConfig,show_insights:false,hours:0};
@@ -896,10 +912,10 @@ assert.equal(manifest.content_in_root,true);
         }))};
       show(manyConfig,manyHass);
     });
-    // Other loads stays visible below the first six plugs.
+    // Other loads stays visible next to the first six plugs.
     const rowNames = () => page.evaluate(() => Array.from(probe.shadowRoot.querySelectorAll(".row"),row => row.firstChild.textContent));
     assert.equal((await rowNames()).length,7);
-    assert.equal((await rowNames()).at(-1),"Other loads");
+    assert((await rowNames()).includes("Other loads"));
     await press("Show all (18)");
     assert.equal((await page.evaluate(() => probe.shadowRoot.querySelectorAll(".row").length)),19);
     for (const mode of ["light","dark"]) {
@@ -951,11 +967,11 @@ assert.equal(manifest.content_in_root,true);
     const names = () => page.evaluate(() => Array.from(probe.shadowRoot.querySelectorAll(".row"),row => row.textContent));
     await withHome();
     assert.equal(await page.evaluate(() => useRequests[0].statistic_ids.at(-1)),"sensor.home_energy");
-    assert.deepEqual(await names(),["AC90021.60","AC 250012.00","Other loads57813.87"]);
+    assert.deepEqual(await names(),["AC90021.60","Other loads57813.87","AC 250012.00"]);
     await press("Sort by name");
     assert.equal((await names()).at(-1),"Other loads57813.87");
     await withHome({},"7 d");
-    assert.equal((await names()).at(-1),"Other loads57897.10");
+    assert.equal((await names())[1],"Other loads57897.10");
     // Hidden without the meter, with an incomplete plug or home meter, or when plugs exceed it.
     await withHome({total_energy:""});
     assert.doesNotMatch(await main(),/Other loads/);
