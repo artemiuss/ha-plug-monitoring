@@ -915,6 +915,8 @@
   }
 
   const otherLoads = {name:"Other loads",color:"#90a0ae"};
+  // Allow for rounding when the plugs add up to the whole home.
+  function fits(sum, total) { return sum <= total + 1e-6; }
   function showLive(card, view, plugs) {
     const total = reading(card.ha,card.config.total);
     const hasTotal = total !== null && total >= 0;
@@ -927,8 +929,8 @@
     view.status.replaceChildren(hasTotal ? node("b",Math.round(total) + " W","accent") :
       node("small","Whole-home meter unavailable.","warn"));
     showRows(card,view,rows,Math.max(total,sum,1),
-      hasTotal && !missing && total >= sum && {...otherLoads,value:total-sum});
-    return hasTotal && (missing || sum > total) ? node("p",missing ? "Remainder hidden until all plugs report." :
+      hasTotal && !missing && fits(sum,total) && {...otherLoads,value:Math.max(0,total-sum)});
+    return hasTotal && (missing || !fits(sum,total)) ? node("p",missing ? "Remainder hidden until all plugs report." :
       "Plug readings exceed the total. Check meter assignments and sampling times.","warn") : "";
   }
 
@@ -939,8 +941,7 @@
     // Only complete readings of the same window can be subtracted.
     const home = result?.[plugs.length], whole = home && [home,...rows].every(row => row.value !== null && !row.partial);
     const left = key => Math.max(0,home[key] - rows.reduce((sum,row) => sum + row[key],0));
-    // Allow for rounding when the plugs add up to the whole home.
-    const others = whole && rows.reduce((sum,row) => sum + row.energy,0) <= home.energy + 1e-6 && {...otherLoads,value:left("value"),energy:left("energy")};
+    const others = whole && fits(rows.reduce((sum,row) => sum + row.energy,0),home.energy) && {...otherLoads,value:left("value"),energy:left("energy")};
     showRows(card,view,rows,Math.max(...rows.map(row => row.value),others ? others.value : 0),others);
     if (!result) return failed ? node("p","Energy history unavailable. Check Recorder access.","warn") : node("small","Loading energy history…");
     const partial = rows.filter(row => row.partial).map(row => row.name + " " + duration(row.observed * 60));
