@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.10.3
 
 - Stop the registration CLI from pairing one outlet of a power strip with the energy meter of another. Such outlets are now reported as **unresolved-channel**.
 - Leave a TP-Link plug unpaired when its switch or total consumption sensor is missing. The editor and the CLI suggested the daily meter, which resets. Daily and monthly TP-Link meters with their default entity IDs are no longer suggested.
@@ -8,6 +8,8 @@
 - Find dashboard cards inside conditional cards when registering a plug. The CLI missed a nested Plug Monitoring card, or updated another one without noticing that there were two.
 - Show **Other loads** as 0 W when the plugs add up exactly to the whole home. The live view could warn that they exceed the total because of rounding.
 - Keep all 24 hours of **Appliance cycles** while Recorder is late. The first five minutes were missing, which could turn a cycle into a partial one.
+
+[Compare with v0.10.2](https://github.com/artemiuss/ha-plug-monitoring/compare/v0.10.2...v0.10.3)
 
 ## v0.10.2
 
