@@ -36,7 +36,7 @@ For a rollback, run the same dashboard flags with `--restore /private/path/new.j
 
 ## Supported layouts
 
-- One dashboard with a single **custom:ha-plug-monitoring** card, or a pair of dashboards with a single power flow and a single history flow. History needs the linked date selector and statistics graph.
+- One dashboard with a single **custom:ha-plug-monitoring** card, or a pair of dashboards with a single power flow and a single history flow. History needs the linked date selector and statistics graph. Cards inside stacks, sections and conditional cards count too, so two copies shown under different conditions are refused as ambiguous.
 - A static power chart receives one node and link. The Shelly template from **discover.yaml** already finds matching sensors dynamically. Registration adds its watched entity, leaving template code and live naming intact. Only matching Shelly IDs are supported in this mode.
 - History receives a new node, link and statistics series. Existing names, colors and the date collection stay intact. New statistics may take time to appear.
 - The CLI writes full dashboard configurations sequentially. It reads them back, attempts rollback on failure and stops on conflicts. A connection failure or simultaneous edits can require manual recovery. Inspect each dashboard against the backup before retrying.
