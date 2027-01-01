@@ -616,8 +616,8 @@
   // An appliance can rest at a second, slightly higher level after working. Within
   // a run, treat 30 flat minutes near the start threshold as rest if the run peaks
   // at four times that level or more. Returns the active parts of the run.
-  function splitRun(run, watts, cap) {
-    const load = watts.slice(run.from,run.to+1), peak = Math.max(...load), span = 6;
+  function splitRun(run, watts, start) {
+    const load = watts.slice(run.from,run.to+1), peak = Math.max(...load), span = 6, cap = start * 1.5;
     const rest = Array(load.length).fill(false);
     for (let i = span; i <= load.length; i++) {
       const part = load.slice(i-span,i), high = Math.max(...part);
@@ -625,10 +625,16 @@
         rest.fill(true,i-span,i);
     }
     const parts = [];
+    let part = null, need = start;
     rest.forEach((quiet,i) => {
-      if (quiet) return;
-      if (i && !rest[i-1]) { parts.at(-1).to = run.from + i; return; }
-      parts.push({from:run.from+i,to:run.from+i,late:run.late && !i});
+      // Noise after a rest is not a new run. The load must cross the start threshold again,
+      // or leave the range of resting levels if it rested above that threshold.
+      if (quiet) {
+        part = null;
+        if (!rest[i-1]) need = start;
+        if (load[i] >= start) need = cap;
+      } else if (part) part.to = run.from + i;
+      else if (load[i] >= need) parts.push(part = {from:run.from+i,to:run.from+i,late:run.late && !i});
     });
     // Only a part that reaches the end of the run shares its open or cut end.
     const last = parts.at(-1);
@@ -655,7 +661,7 @@
     let run = null, quiet = 0, rested = false;
     const finish = extra => {
       const done = {...run,...extra};
-      runs.push(...(limit == null ? splitRun(done,watts,start * 1.5) : [done]));
+      runs.push(...(limit == null ? splitRun(done,watts,start) : [done]));
       run = null;
     };
     watts.forEach((w,i) => {
