@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Stop the registration CLI from pairing one outlet of a power strip with the energy meter of another. Such outlets are now reported as **unresolved-channel**.
+
 ## v0.10.2
 
 - Use the Home Assistant font. On Windows the card used the system font next to cards in Roboto.

@@ -26,7 +26,7 @@ node scripts/register.cjs --live plug-monitoring --history plug-energy \
 
 The first command lists devices. The second previews an addition. Replace the example paths and IDs. Check the physical channel and direction of energy flow. A device can expose several cumulative meters. Use the correct consumption sensor, especially for multi-outlet devices. A missing, partial or inconsistent mapping needs manual review.
 
-For TP-Link consumption sensors the registry must identify the platform and expose a switch and the total consumption sensor. An **unresolved-channel** result means several W channels share a device without an unambiguous kWh match. Review each pair in the editor. The CLI leaves those channels untouched.
+For TP-Link consumption sensors the registry must identify the platform and expose a switch and the total consumption sensor. An **unresolved-channel** result means several W channels share a device without an unambiguous kWh match. Every W sensor of the device counts as a channel, whatever its name. Review each pair in the editor. The CLI leaves those channels untouched.
 
 ## Apply and restore
 

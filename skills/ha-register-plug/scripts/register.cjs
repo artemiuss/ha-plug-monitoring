@@ -26,11 +26,12 @@ function inventory(states, registry) {
     (!a.device_class || a.device_class === 'energy') &&
     !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id));
   const watts = meters.filter(({entity_id:id, attributes:a}) =>
-    a.unit_of_measurement === 'W' && (!a.device_class || a.device_class === 'power') &&
+    a.unit_of_measurement === 'W' && (!a.device_class || a.device_class === 'power'));
+  const plugs = watts.filter(({entity_id:id}) =>
     (/plug|outlet|socket/.test(id) || tplink.has(id) || outlets.has(devices.get(id))) &&
     !/(?:(?:load|home|house)_power|house_consumption|power_load_consumed)$/.test(id)
   );
-  return watts.map(({entity_id:power}) => {
+  return plugs.map(({entity_id:power}) => {
     const device = devices.get(power);
     const candidates = energy.filter(e => device && devices.get(e.entity_id) === device);
     const ids = candidates.map(e => e.entity_id).sort();
@@ -39,6 +40,7 @@ function inventory(states, registry) {
       return {power, candidates:ids.filter(id => id === total)};
     }
     // A shared device ID alone cannot identify an outlet on a metered strip.
+    // Count every W sensor, because a channel need not be named like an outlet.
     if (device && watts.some(e => e.entity_id !== power && devices.get(e.entity_id) === device)) {
       const prefix = power.replace(/_(?:active_)?power$/, "");
       const exact = ids.filter(id => id === prefix + "_energy" || id === prefix + "_total_energy");

@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const {inventory,plan,run,commit} = require('../skills/ha-register-plug/scripts/register.cjs');
 const {live,history,discovery} = JSON.parse(fs.readFileSync(0,'utf8'));
@@ -38,6 +39,36 @@ assert.deepEqual(plan(both,stripRows).report.map(r => r.status),['registered','r
 const partial = inventory(strip.slice(0,3),onStrip);
 assert.equal(plan(original,partial).report[1].status,'unresolved-channel');
 assert.throws(()=>plan(original,partial,{power:strip[1].entity_id}),/unresolved-channel/);
+// The card editor has its own discovery. Both must suggest the same pairs for the same device.
+const elements = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../ha-plug-monitoring.js'),'utf8'),{
+  HTMLElement:class {}, window:{}, document:{createElement:() => ({})},
+  customElements:{get:name => elements[name], define:(name,cls) => { elements[name] = cls; }}
+});
+// Every fixture lists [ID without domain, unit or "switch", platform].
+function suggested(...entities) {
+  const states = entities.map(([id,unit]) => unit === 'switch' ? state('switch.'+id) :
+    state('sensor.'+id,unit,unit === 'W' ? 'measurement' : 'total_increasing'));
+  const registry = states.map(({entity_id},i) => ({entity_id,device_id:'device',platform:entities[i][2]}));
+  const byID = rows => Object.fromEntries(rows.map(row => [row.entity_id,row]));
+  const {plugs} = elements['ha-plug-monitoring'].getStubConfig({states:byID(states),entities:byID(registry)});
+  const empty = [dashboard({type:'custom:ha-plug-monitoring',total:'sensor.total',plugs:[]})];
+  const {report} = plan(empty,inventory(states,registry));
+  const pairs = rows => JSON.stringify(rows.sort());
+  return {editor:pairs(plugs.map(p => [p.power,p.energy])), report,
+    cli:pairs(report.filter(r => r.status === 'new').map(r => [r.power,...r.candidates]))};
+}
+function suggests(entities, ...pairs) {
+  const {editor,cli,report} = suggested(...entities);
+  const expected = JSON.stringify(pairs.map(pair => pair.map(id => 'sensor.'+id)));
+  assert.deepEqual({editor,cli},{editor:expected,cli:expected});
+  return report;
+}
+suggests([['desk_plug_power','W'],['desk_meter','kWh']],['desk_plug_power','desk_meter']);
+// Channels count by unit. Outlet B has no outlet word in its ID, but still owns its meter.
+const channels = [['strip_socket_a_power','W'],['strip_b_power','W'],['strip_b_energy','kWh']];
+assert.deepEqual(suggests(channels).map(r => [r.power,r.status]),[['sensor.strip_socket_a_power','unresolved-channel']]);
+suggests([...channels,['strip_socket_a_energy','kWh']],['strip_socket_a_power','strip_socket_a_energy']);
 const ambiguous = [{power,candidates:[energy,energy+'_other']}];
 assert.throws(()=>plan(original,ambiguous,opts),/Choose/);
 assert(plan(original,ambiguous,{...opts,energy}).configs);
