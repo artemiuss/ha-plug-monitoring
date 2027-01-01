@@ -165,7 +165,7 @@ async function test() {
   let saved = structuredClone(nested[0]);
   const mine = {read:async()=>structuredClone(saved),write:async(_,value)=>{saved = structuredClone(value);}};
   const save = async o => {
-    const nestedFile = path.join(dir,'nested'+(o.restore ? '.undo' : ''));
+    const nestedFile = path.join(dir,(o.name ?? 'nested')+(o.restore ? '.undo' : ''));
     await run(mine,rows,{...o,card:'plugs',apply:await preview({...o,card:'plugs'},mine),backup:nestedFile},origin);
     return nestedFile;
   };
@@ -173,6 +173,13 @@ async function test() {
   assert.deepEqual(saved,added[0]);
   await save({restore:undo});
   assert.deepEqual(saved,nested[0]);
+  // A backup restores the dashboard as it was, even if a new card could not be added to it now.
+  const twice = dashboard(wrap(single),single), more = dashboard(wrap(single),added[0].views[0].sections[0].cards[0]);
+  const old = path.join(dir,'twice');
+  fs.writeFileSync(old,JSON.stringify({origin,paths:['plugs'],before:[twice],after:[more]}));
+  saved = structuredClone(more);
+  await save({restore:old,name:'twice'});
+  assert.deepEqual(saved,twice);
   const fail = {...api,write:async(p,data)=>{
     if (p===opts.history) throw Error('save failed');
     await api.write(p,data);

@@ -259,7 +259,7 @@ async function run(api, rows, options, origin) {
     check(backup.origin === origin && same(backup.paths, paths) && same(backup.after,before) &&
       Array.isArray(backup.before) && backup.before.length === before.length,
       'Backup target or current dashboard differs');
-    targets(backup.before);
+    check(backup.before.every(config => Array.isArray(config?.views)), 'Invalid backup');
     after = backup.before;
   } else {
     const {report,addition,configs} = plan(before,rows,options);
