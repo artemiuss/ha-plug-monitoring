@@ -14,7 +14,7 @@ See which plugs used the most energy in the last 24 hours and seven days. Compar
 
 The browser tests use synthetic sensors modeled on [Home Assistant's TP-Link fixtures](https://github.com/home-assistant/core/blob/2026.12.3/tests/components/tplink/snapshots/test_sensor.ambr) and [Shelly fixtures](https://github.com/home-assistant/core/blob/2026.12.3/tests/components/shelly/snapshots/test_sensor.ambr). Physical hardware can expose different entities.
 
-- For a metered TP-Link device with a switch, discovery pairs current consumption in W with total consumption in kWh on the same device. Check the entity registry if the total is disabled. Daily and monthly totals can reset.
+- For a metered TP-Link device with a switch, discovery pairs current consumption in W with total consumption in kWh on the same device. Check the entity registry if the total is disabled. Without the switch or the total the plug is not suggested. Daily and monthly totals reset, so discovery skips them.
 - For a Shelly-style meter, choose imported energy. Automatic pairing excludes returned and exported energy.
 - For a power strip, use matching channel prefixes such as `strip_socket_a_power` and `strip_socket_a_energy`. A shared device ID alone cannot identify which channel to use. Review each channel and avoid counting the strip total too.
 - Wh meters and kW power readings need conversion before use. No plug firmware or network pairing is involved.

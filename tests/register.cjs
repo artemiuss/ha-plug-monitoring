@@ -69,6 +69,21 @@ suggests([['desk_plug_power','W'],['desk_meter','kWh']],['desk_plug_power','desk
 const channels = [['strip_socket_a_power','W'],['strip_b_power','W'],['strip_b_energy','kWh']];
 assert.deepEqual(suggests(channels).map(r => [r.power,r.status]),[['sensor.strip_socket_a_power','unresolved-channel']]);
 suggests([...channels,['strip_socket_a_energy','kWh']],['strip_socket_a_power','strip_socket_a_energy']);
+// TP-Link needs the switch and the lifetime total. Its daily and monthly meters reset.
+const kasa = [['desk_plug','switch'],['desk_plug_current_consumption','W'],['desk_plug_today_s_consumption','kWh'],
+  ['desk_plug_total_consumption','kWh']].map(row => [...row,'tplink']);
+suggests(kasa,['desk_plug_current_consumption','desk_plug_total_consumption']);
+for (const missing of [[0,3],[3],[0]]) {
+  const report = suggests(kasa.filter((_,i) => !missing.includes(i)));
+  assert.deepEqual(report.map(r => [r.power,r.status]),[['sensor.desk_plug_current_consumption','missing']]);
+}
+// A renamed power sensor takes the generic path, but not without the switch or to a meter that resets.
+const renamed = kasa.map(([id,...rest]) => [id.replace('current_consumption','power'),...rest]);
+suggests(renamed,['desk_plug_power','desk_plug_total_consumption']);
+suggests(renamed.slice(0,-1));
+suggests(renamed.slice(1));
+// The same IDs from another integration keep the generic path.
+suggests(kasa.slice(1,3).map(([id,unit]) => [id,unit,'other']),['desk_plug_current_consumption','desk_plug_today_s_consumption']);
 const ambiguous = [{power,candidates:[energy,energy+'_other']}];
 assert.throws(()=>plan(original,ambiguous,opts),/Choose/);
 assert(plan(original,ambiguous,{...opts,energy}).configs);

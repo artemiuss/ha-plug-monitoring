@@ -16,27 +16,31 @@ function inventory(states, registry) {
   const devices = new Map(registry.map(row => [row.entity_id, row.device_id]));
   const switches = new Set(states.filter(s => s.entity_id.startsWith('switch.'))
     .map(s => devices.get(s.entity_id)).filter(Boolean));
-  const tplink = new Set(registry.filter(row => row.platform === 'tplink' &&
-    row.entity_id.endsWith('_current_consumption') && switches.has(row.device_id)).map(row => row.entity_id));
+  const tplink = new Set(registry.filter(row => row.platform === 'tplink').map(row => row.entity_id));
+  const suffix = '_current_consumption';
   const outlets = new Set(states.filter(s => s.entity_id.startsWith('switch.') &&
     s.attributes.device_class === 'outlet').map(s => devices.get(s.entity_id)).filter(Boolean));
   const meters = states.filter(s => sensor.test(s.entity_id));
   const energy = meters.filter(({entity_id:id, attributes:a}) =>
     a.unit_of_measurement === 'kWh' && ['total', 'total_increasing'].includes(a.state_class) &&
     (!a.device_class || a.device_class === 'energy') &&
-    !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id));
+    !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id) &&
+    // TP-Link's daily and monthly meters reset, so they never count as cumulative.
+    !(tplink.has(id) && /_(today_s|this_month_s)_consumption$/.test(id)));
   const watts = meters.filter(({entity_id:id, attributes:a}) =>
     a.unit_of_measurement === 'W' && (!a.device_class || a.device_class === 'power'));
   const plugs = watts.filter(({entity_id:id}) =>
-    (/plug|outlet|socket/.test(id) || tplink.has(id) || outlets.has(devices.get(id))) &&
+    (/plug|outlet|socket/.test(id) || (tplink.has(id) && id.endsWith(suffix) && switches.has(devices.get(id))) || outlets.has(devices.get(id))) &&
     !/(?:(?:load|home|house)_power|house_consumption|power_load_consumed)$/.test(id)
   );
   return plugs.map(({entity_id:power}) => {
     const device = devices.get(power);
     const candidates = energy.filter(e => device && devices.get(e.entity_id) === device);
     const ids = candidates.map(e => e.entity_id).sort();
-    if (tplink.has(power)) {
-      const total = power.replace(/_current_consumption$/, "_total_consumption");
+    // TP-Link needs its switch and lifetime total. No other meter can stand in.
+    if (tplink.has(power) && !switches.has(device)) return {power, candidates:[]};
+    if (tplink.has(power) && power.endsWith(suffix)) {
+      const total = power.slice(0,-suffix.length) + '_total_consumption';
       return {power, candidates:ids.filter(id => id === total)};
     }
     // A shared device ID alone cannot identify an outlet on a metered strip.

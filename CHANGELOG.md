@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Stop the registration CLI from pairing one outlet of a power strip with the energy meter of another. Such outlets are now reported as **unresolved-channel**.
+- Leave a TP-Link plug unpaired when its switch or total consumption sensor is missing. The editor and the CLI suggested the daily meter, which resets. Daily and monthly TP-Link meters are never suggested now.
 
 ## v0.10.2
 
