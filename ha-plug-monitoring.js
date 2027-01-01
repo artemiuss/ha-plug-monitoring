@@ -331,7 +331,9 @@
       const attrs = hass.states[id].attributes;
       return (!attrs.device_class || attrs.device_class === "energy") &&
         (!attrs.state_class || ["total", "total_increasing"].includes(attrs.state_class)) &&
-        !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id);
+        !/_(returned|export|exported|production|produced|feed_in)(_|$)/.test(id) &&
+        // TP-Link's daily and monthly meters reset, so they never count as cumulative.
+        !(hass.entities?.[id]?.platform === "tplink" && /_(today_s|this_month_s)_consumption$/.test(id));
     });
     const totals = watts.filter(id => /(?:(?:load|home|house)_power|house_consumption|power_load_consumed)$/.test(id));
     const total = totals.length === 1 ? totals[0] : "";
@@ -343,8 +345,10 @@
       id.startsWith("switch.") && hass.states[id].attributes.device_class === "outlet"
     ).map(device).filter(Boolean));
     for (const power of watts) {
-      const tplink = hass.entities?.[power]?.platform === "tplink" &&
-        power.endsWith("_current_consumption") && switches.has(device(power));
+      // TP-Link needs its switch and lifetime total. No other meter can stand in.
+      const kasa = hass.entities?.[power]?.platform === "tplink";
+      if (kasa && !switches.has(device(power))) continue;
+      const tplink = kasa && power.endsWith("_current_consumption");
       if (totals.includes(power) || !(/plug|socket|outlet/.test(power) || tplink || outlets.has(device(power)))) continue;
       const prefix = power.replace(/_(?:active_)?power$/, "");
       const matches = energy.filter(id => tplink ?
