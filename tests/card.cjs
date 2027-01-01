@@ -415,7 +415,7 @@ assert.equal(manifest.content_in_root,true);
     const [first] = await page.evaluate(() => cycleRequests);
     assert.deepEqual(first,{type:"recorder/statistics_during_period",period:"5minute",
       statistic_ids:await page.evaluate(() => cycleConfig.plugs.map(p => p.power)),
-      start_time:"2026-12-01T18:25:00.000Z",end_time:"2026-12-02T18:25:00.000Z",types:["mean"],units:{power:"W"}});
+      start_time:"2026-12-01T18:20:00.000Z",end_time:"2026-12-02T18:25:00.000Z",types:["mean"],units:{power:"W"}});
     for (const width of [320,360,640]) {
       await page.setViewportSize({width,height:900});
       assert(await page.evaluate(() => {
@@ -583,7 +583,26 @@ assert.equal(manifest.content_in_root,true);
     await page.evaluate(() => { Date.now = () => Date.parse("2026-12-02T18:30:30Z"); });
     await page.getByText("1 running · 24 hours through 18:25").waitFor();
     await at("2026-12-02T18:30:50Z","lagHass");
-    assert.deepEqual(await page.evaluate(() => lagRequests),["2026-12-01T18:25:00.000Z","2026-12-02T17:20:00.000Z"]);
+    assert.deepEqual(await page.evaluate(() => lagRequests),["2026-12-01T18:20:00.000Z","2026-12-02T17:20:00.000Z"]);
+    // The previous period is a full day too. Its first slot holds the only rest before the kettle.
+    const midnight = (until, loads) => page.evaluate(async ([until,loads]) => {
+      const end = Date.parse("2026-12-02T00:00:00Z"), slot = 300000, next = document.createElement(probe.localName);
+      next.setConfig({total:"sensor.home",cycles_open:true,plugs:cycleConfig.plugs.slice(0,1)});
+      next.hass = {...cycleHass,callWS:async request => request.period === "hour" ? {} :
+        {"sensor.p0":Array.from({length:600},(_,i) => ({start:end-(i+1)*slot,end:end-i*slot,mean:loads[i] ?? 0})).reverse()
+          .filter(row => row.end <= Date.parse(until) && row.start >= Date.parse(request.start_time) && row.end <= Date.parse(request.end_time))}};
+      Date.now = () => Date.parse("2026-12-02T00:01:00Z");
+      probe.replaceWith(next);
+      window.probe = next;
+      await new Promise(resolve => setTimeout(resolve,100));
+    },[until,loads]).then(cycles);
+    // Index 0 is the slot that ends at midnight.
+    assert.deepEqual(await midnight("2026-12-01T23:55:00Z",{287:1200}),{Fridge:["Off","1 cycle, 00:00–00:05, 5 min, 0.10 kWh"]});
+    assert.match(await cycleText(),/24 hours through 23:55/);
+    // Without a delay the window is still 288 slots, so the slot before it does not count.
+    assert.deepEqual(await midnight("2026-12-02T00:00:00Z",{288:1200}),{Fridge:["Off"]});
+    assert.deepEqual(await midnight("2026-12-02T00:00:00Z",{287:1200}),{Fridge:["Off","1 partial"]});
+    assert.match(await cycleText(),/24 hours through 00:00/);
     await page.evaluate(() => {
       const invalid = structuredClone(docsConfig);
       invalid.plugs[0].cycle_watts = 0;

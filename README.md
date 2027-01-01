@@ -107,7 +107,7 @@ plugs:
 
 ### History requirements
 
-Appliance cycles read 5-minute statistics from the power sensors, which need the measurement state class. Home Assistant keeps these for the Recorder retention period, 10 days by default. Nothing is requested until the section opens. The first request covers 24 hours. While the section stays open, the card requests just the last hour every five minutes and reuses the rest. If the newest period is missing for every plug, the card reads the last hour once more after 30 seconds. A failed update keeps the previous results and is retried in the next 5-minute period.
+Appliance cycles read 5-minute statistics from the power sensors, which need the measurement state class. Home Assistant keeps these for the Recorder retention period, 10 days by default. Nothing is requested until the section opens. The first request covers 24 hours and one earlier 5-minute period, which completes the window when the newest one is late. While the section stays open, the card requests just the last hour every five minutes and reuses the rest. If the newest period is missing for every plug, the card reads the last hour once more after 30 seconds. A failed update keeps the previous results and is retried in the next 5-minute period.
 
 An interval is requested when you select it and kept while the card is open. It is refreshed every five minutes, or every hour above 24 hours, by reading just the end of the interval. A failed update keeps the previous results and is retried after five minutes. 5-minute statistics are only available for the Recorder retention period.
 
