@@ -528,6 +528,22 @@ assert.equal(manifest.content_in_root,true);
       "Washer soaking":["Standby 0.5 W","1 cycle, 11:05–12:25, 1 h 20 min, 0.30 kWh"],
       "Dim lamp":["Off","1 cycle, 11:05–13:35, 2 h 30 min, 30 Wh"]
     });
+    // After a rest only the start threshold, here 10 W, opens another cycle. Noise below it does not.
+    const noise = Array(6).fill([[6,1],[9,1]]).flat();
+    assert.deepEqual(await detect({
+      "Noisy panel":[[0,200],[200,6],[6,6],...noise,[0,64]],
+      "Noisy panel left on":[[0,264],[200,6],[6,6],...noise],
+      // Resting at 11 W is already above the threshold, so 14 W does not cross it.
+      "Noisy standby":[[0,200],[200,6],[11,6],...Array(6).fill([[11,1],[14,1]]).flat(),[0,64]],
+      "Uneven standby":[[0,200],[200,6],[11,6],...Array(6).fill([[9,1],[12,1]]).flat(),[0,64]],
+      "Second wash":[[0,194],[200,6],[6,6],...noise,[200,6],[0,64]]
+    }),{
+      "Noisy panel":["Off","1 cycle, 11:05–11:35, 30 min, 0.10 kWh"],
+      "Noisy panel left on":["Standby 9.0 W","1 cycle, 16:25–16:55, 30 min, 0.10 kWh"],
+      "Noisy standby":["Off","1 cycle, 11:05–11:35, 30 min, 0.10 kWh"],
+      "Uneven standby":["Off","1 cycle, 11:05–11:35, 30 min, 0.10 kWh"],
+      "Second wash":["Off","2 cycles, last 12:35–13:05, 30 min, 0.10 kWh"]
+    });
     // Small loads show what they draw now, and a finished appliance is not running.
     assert.deepEqual(await detect({
       "Late lamp":[[0,240],[7,48]],"Steady load":[[3,100],[1,3],[3,185]],
