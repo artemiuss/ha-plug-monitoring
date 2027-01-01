@@ -54,6 +54,9 @@ function inventory(states, registry) {
   }).sort((a,b) => a.power.localeCompare(b.power));
 }
 
+const chartType = 'custom:sankey-chart';
+const templated = card => card.type === 'custom:config-template-card' && card.card?.type === chartType;
+
 // Locate cards by structure. Never run any template code from the dashboard.
 function cards(config) {
   const found = [];
@@ -61,6 +64,8 @@ function cards(config) {
     found.push(card);
     for (const child of card.cards || []) visit(child);
     for (const section of card.sections || []) visit(section);
+    // A conditional card holds a single card. A templated chart is found as its wrapper.
+    if (card.card && !templated(card)) visit(card.card);
   }
   for (const view of config.views) visit(view);
   return found;
@@ -101,13 +106,12 @@ function targets(configs) {
   const live = cards(configs[0]);
   if (configs.length === 1) {
     const card = one(live.filter(c => c.type === 'custom:ha-plug-monitoring'), 'Plug Monitoring card');
+    check(Array.isArray(card.plugs), 'Unsupported card format');
     const power = unique([card.total, ...card.plugs.map(p => p.power)]);
     const energy = unique([card.total_energy, ...card.plugs.map(p => p.energy)].filter(Boolean));
     return {power, energy, pairs:card.plugs, add(p) {card.plugs.push(p);}};
   }
-  const chartType = 'custom:sankey-chart';
-  const source = one(live.filter(c => c.type === chartType ||
-    (c.type === 'custom:config-template-card' && c.card?.type === chartType)), 'power chart');
+  const source = one(live.filter(c => c.type === chartType || templated(c)), 'power chart');
   const history = cards(configs[1]);
   const energy = one(history.filter(c => c.type === chartType), 'energy chart');
   const graph = one(history.filter(c => c.type === 'statistics-graph' &&

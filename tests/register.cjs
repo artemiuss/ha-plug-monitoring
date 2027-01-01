@@ -111,6 +111,22 @@ assert.deepEqual(plan(custom,rows,opts).configs[0].views[0].sections[0].cards[0]
   [{power,energy,name:'Garage'}]);
 custom[0].views[0].sections[0].cards[0].total_energy = energy;
 assert.throws(()=>plan(custom,rows,opts));
+// Conditional cards hold a single card. They can be nested.
+const wrap = card => ({type:'conditional',conditions:[{condition:'user',users:['me']}],card});
+const single = {type:'custom:ha-plug-monitoring',total:'sensor.total',plugs:[]};
+const nested = [dashboard(wrap({type:'vertical-stack',cards:[wrap(single)]}))];
+const added = structuredClone(nested);
+added[0].views[0].sections[0].cards[0].card.cards[0].card.plugs.push({name:'Garage',power,energy});
+assert.deepEqual(plan(nested,rows,opts).configs,added);
+assert.equal(plan(added,rows,opts).report[0].status,'registered');
+assert.throws(()=>plan([dashboard(wrap(single),single)],rows,opts),/exactly one Plug Monitoring card/);
+assert.throws(()=>plan([dashboard({type:'custom:config-template-card',card:{...single,plugs:'${plugs}'}})],rows,opts),/Unsupported card/);
+// A templated chart and its wrapper are one chart, also inside a conditional card.
+const wrapped = [dashboard(wrap(discovery)),dashboard(wrap(history))];
+const conditional = plan(wrapped,rows,opts).configs;
+assert.equal(conditional[0].views[0].sections[0].cards[0].card.entities.at(-1),power);
+assert.equal(conditional[1].views[0].sections[0].cards[0].card.cards[1].entities.at(-1).entity,energy);
+assert.throws(()=>plan([dashboard(wrap(live),discovery),original[1]],rows,opts),/exactly one power chart/);
 const paths = [opts.live,opts.history];
 const origin = 'https://ha.example';
 const change = {paths,before:original,after:configs,origin};
@@ -123,12 +139,12 @@ async function test() {
     write:async(p,value)=>{store[paths.indexOf(p)] = structuredClone(value);writes++;},
   };
   const file = path.join(dir,'backup.json');
-  const preview = async o => {
+  const preview = async (o, from = api) => {
     const output = [];
     const log = console.log;
     try {
       console.log = (...args)=>output.push(args.join(' '));
-      await run(api,rows,o,origin);
+      await run(from,rows,o,origin);
     } finally { console.log=log; }
     return output.join(' ').match(/--apply ([a-f0-9]+)/)[1];
   };
@@ -145,6 +161,18 @@ async function test() {
   await run(api,rows,{...restore,apply:confirmation,backup:file+'.undo'},origin);
   assert.deepEqual(store,original);
   await assert.rejects(commit(api,change,file),/EEXIST/);
+  // Saving and restoring reach a nested card too.
+  let saved = structuredClone(nested[0]);
+  const mine = {read:async()=>structuredClone(saved),write:async(_,value)=>{saved = structuredClone(value);}};
+  const save = async o => {
+    const nestedFile = path.join(dir,'nested'+(o.restore ? '.undo' : ''));
+    await run(mine,rows,{...o,card:'plugs',apply:await preview({...o,card:'plugs'},mine),backup:nestedFile},origin);
+    return nestedFile;
+  };
+  const undo = await save({power,name:'Garage'});
+  assert.deepEqual(saved,added[0]);
+  await save({restore:undo});
+  assert.deepEqual(saved,nested[0]);
   const fail = {...api,write:async(p,data)=>{
     if (p===opts.history) throw Error('save failed');
     await api.write(p,data);

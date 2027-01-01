@@ -5,6 +5,7 @@
 - Stop the registration CLI from pairing one outlet of a power strip with the energy meter of another. Such outlets are now reported as **unresolved-channel**.
 - Leave a TP-Link plug unpaired when its switch or total consumption sensor is missing. The editor and the CLI suggested the daily meter, which resets. Daily and monthly TP-Link meters are never suggested now.
 - Stop counting a second appliance cycle when the load only fluctuates at its resting level after a run. A new cycle now needs to reach the start threshold again.
+- Find dashboard cards inside conditional cards when registering a plug. The CLI missed a nested Plug Monitoring card, or updated another one without noticing that there were two.
 
 ## v0.10.2
 
