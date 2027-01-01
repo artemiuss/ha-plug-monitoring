@@ -1009,6 +1009,21 @@ assert.equal(manifest.content_in_root,true);
     }
     console.log("PASS other loads from the whole-home energy meter");
 
+    // Readings that add up to the total leave no remainder, whatever floating point makes of the sum.
+    const live = async total => {
+      await page.evaluate(total => {
+        const watts = (id, value) => ({[id]:{state:String(value),attributes:{unit_of_measurement:"W"}}});
+        show({...useConfig,hours:0,plugs:useConfig.plugs.slice(0,2)},{...useHass,states:{...useHass.states,
+          ...watts("sensor.home",total),...watts("sensor.w0",35.1),...watts("sensor.w1",18.3)}});
+      },total);
+      await press("Now");
+      return [await names(),/exceed the total/.test(await main())];
+    };
+    assert(35.1 + 18.3 > 53.4);
+    assert.deepEqual(await live(53.4),[["AC 235 W","Network 218 W","Other loads0 W"],false]);
+    assert.deepEqual(await live(53.3),[["AC 235 W","Network 218 W"],true]);
+    console.log("PASS live readings equal to the total");
+
     // An unusual increase is a warning, so it stays when the analysis is hidden.
     await page.evaluate(() => {
       ha.states["sensor.plug0_energy"].attributes.state_class = "total_increasing";
