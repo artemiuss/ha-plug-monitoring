@@ -7,6 +7,7 @@
 - Stop counting a second appliance cycle when the load only fluctuates at its resting level after a run. A new cycle now needs to reach the start threshold again.
 - Find dashboard cards inside conditional cards when registering a plug. The CLI missed a nested Plug Monitoring card, or updated another one without noticing that there were two.
 - Show **Other loads** as 0 W when the plugs add up exactly to the whole home. The live view could warn that they exceed the total because of rounding.
+- Keep all 24 hours of **Appliance cycles** while Recorder is late. The first five minutes were missing, which could turn a cycle into a partial one.
 
 ## v0.10.2
 

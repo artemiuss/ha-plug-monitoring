@@ -844,7 +844,8 @@
   function showCycles(card) {
     const state = card.cycles;
     if (!state.el) {
-      Object.assign(state,{step:slot, grace:60000, count:daySlots, ids:card.config.plugs.map(p => p.power),
+      // One more row than a day in case Recorder lags. Detection reads only a day before the end.
+      Object.assign(state,{step:slot, grace:60000, count:daySlots + 1, ids:card.config.plugs.map(p => p.power),
         query:{period:"5minute",types:["mean"],units:{power:"W"}}});
       const details = node("details"), summary = node("summary");
       const closed = "Open to check the last 24 hours";
